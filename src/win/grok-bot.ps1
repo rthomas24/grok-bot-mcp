@@ -489,7 +489,21 @@ $Actions = @{
   list_agents = {
     $doc = Page (Snapshot)
     $bots = Bots $doc
-    [ordered]@{ current = (Current $doc); agents = @($bots | ForEach-Object { $_.name }); bots = @($bots | ForEach-Object { [ordered]@{ name = $_.name; folder = $_.folder; pinned = $_.pinned; preview = $_.preview; main = $_.main; working = $_.working; unread = $_.unread; status = $_.status } }); notices = @(Notices $doc) }
+    # A pinned Bot is listed by name only: the open chat gives its latest
+    # message when it is that Bot's.
+    $cur = Current $doc
+    $open = $bots | Where-Object { $_.name -eq $cur -and -not $_.preview } | Select-Object -First 1
+    if ($open) {
+      $gs = Groups $doc
+      if ($gs.Count) {
+        $m = Parse-Group $gs[$gs.Count - 1]
+        $t = (($m.text -replace '\[([^\]]*)\]\([^)]*\)', '$1') -replace '[*_`>#]', '' -replace '\s+', ' ').Trim()
+        if ($m.sender -eq 'You') { $t = 'You: ' + $t }
+        if ($t.Length -gt 200) { $t = $t.Substring(0, 200) }
+        $open.preview = $t
+      }
+    }
+    [ordered]@{ current = $cur; agents = @($bots | ForEach-Object { $_.name }); bots = @($bots | ForEach-Object { [ordered]@{ name = $_.name; folder = $_.folder; pinned = $_.pinned; preview = $_.preview; main = $_.main; working = $_.working; unread = $_.unread; status = $_.status } }); notices = @(Notices $doc) }
   }
 
   read = {
