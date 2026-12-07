@@ -687,6 +687,14 @@ $Actions = @{
   }
 
   read = {
+    # peek: a repeated look for a reply, which never switches the chat of a
+    # window the person can see.
+    if ($A.peek -and $A.agent) {
+      $d0 = Page (Snapshot)
+      if (-not (Is-Background (Window).MainWindowHandle) -and (Current $d0) -ne (Bot-Node $d0 ([string]$A.agent)).name) {
+        return [ordered]@{ agent = [string]$A.agent; messages = @(); skipped = $true }
+      }
+    }
     $prev = $null
     if ($A.agent) { if ($A.restore) { $prev = Current (Page (Snapshot)) }; $o = Open-Bot ([string]$A.agent); $name = $o.name; $doc = $o.doc }
     else { $doc = Page (Snapshot); $name = Current $doc }
@@ -701,6 +709,8 @@ $Actions = @{
 
   # Opens a Bot's chat (puts the person's view back after a reply was read).
   open = {
+    # Putting the person's chat back is for an app they cannot see.
+    if ($A.restore -and -not (Is-Background (Window).MainWindowHandle)) { return [ordered]@{ agent = $null } }
     $o = Open-Bot ([string]$A.agent)
     [ordered]@{ agent = $o.name }
   }
@@ -708,7 +718,10 @@ $Actions = @{
   # Messages after the group labelled marker ("<sender> <time>"). Only pass
   # agent when it is fine to click: polls do not, so they never fight the user.
   after = {
-    if ($A.agent) { $doc = (Open-Bot ([string]$A.agent)).doc } else { $doc = Page (Snapshot) }
+    # A wait never switches the chat of a window the person can see: it
+    # reads the open one, and finds nothing when that is another Bot's.
+    $switch = $A.agent -and (Is-Background (Window).MainWindowHandle)
+    if ($switch) { $doc = (Open-Bot ([string]$A.agent)).doc } else { $doc = Page (Snapshot) }
     $gs = Groups $doc
     $i = Last-Index $gs ([string]$A.marker)
     $msgs = @(); if ($i -ge 0) { for ($k = $i + 1; $k -lt $gs.Count; $k++) { $msgs += Parse-Group $gs[$k] } }
