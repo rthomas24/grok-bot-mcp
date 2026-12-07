@@ -320,7 +320,7 @@ function Groups($doc) {
   $arts = FindAll $t { param($x) $x.lt -eq 'article' -and $x.n -match $MsgRe -and -not ($x.up -and $x.up.lt -eq 'article') }
   if ($arts.Count -eq 0) { $arts = FindAll $t { param($x) $x.t -ne 'Button' -and $x.t -ne 'Text' -and $x.n -match $MsgRe -and $x.n -notlike 'Message actions*' } }
   foreach ($g in $arts) {
-    if ($g.n -match $MsgRe) { [void]$out.Add([pscustomobject]@{ node = $g; label = $g.n; sender = $Matches[1]; time = $Matches[2]; cards = New-Object System.Collections.ArrayList }) }
+    if ($g.n -match $MsgRe) { [void]$out.Add([pscustomobject]@{ node = $g; label = $g.n; sender = ($Matches[1] -replace "^Message from ", ""); time = $Matches[2]; cards = New-Object System.Collections.ArrayList }) }
   }
   foreach ($x in (FindAll $t { param($x) $x.n -like 'Message actions for * message at *' })) {
     $at = ($x.n -replace '^.* message at ', '').Trim()
