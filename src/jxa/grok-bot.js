@@ -741,8 +741,19 @@ const actions = {
     if (A.on) {
       const o = openBot(A.agent);
       if (find(o.doc, x => x.t === 'Button' && endRe.test(x.n))) return { agent: o.name, voice: true };
-      const start = find(o.doc, x => x.t === 'Button' && x.n === 'Start voice chat');
-      if (!start) throw new Final(`${o.name}'s chat has no voice chat button`, 'no_voice');
+      let start = find(o.doc, x => x.t === 'Button' && x.n === 'Start voice chat');
+      // The app offers voice chat only while the message box is empty (a
+      // draft puts Send in its place). The draft is cleared only when asked.
+      if (!start) {
+        const box = promptBox(o.doc);
+        const draft = String(specOf(box).value() || '').trim();
+        if (draft && !A.clear) throw new Final(`${o.name} has an unsent message in its box ("${draft}"), and Grok Bot offers voice chat only when the box is empty`, 'draft');
+        if (draft) {
+          specOf(box).value = '';
+          for (let i = 0; i < 15 && !start; i++) { delay(0.1); start = find(page(snapshot()), x => x.t === 'Button' && x.n === 'Start voice chat'); }
+        }
+      }
+      if (!start) throw new Final(`${o.name}'s chat shows no voice chat button`, 'no_voice');
       press(start);
       let on = false;
       for (let i = 0; i < 40 && !on; i++) { sleep(0.15); on = Boolean(find(page(snapshot()), x => (x.t === 'Button' && endRe.test(x.n)) || x.n === 'Voice chat in progress')); }

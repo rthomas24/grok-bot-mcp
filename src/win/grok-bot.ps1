@@ -887,7 +887,19 @@ $Actions = @{
       $o = Open-Bot ([string]$A.agent)
       if (Find $o.doc { param($x) $x.t -eq 'Button' -and $x.n -match $endRe }) { return [ordered]@{ agent = $o.name; voice = $true } }
       $start = Find $o.doc { param($x) $x.t -eq 'Button' -and $x.n -eq 'Start voice chat' }
-      if (-not $start) { throw (Final -m ("$($o.name)'s chat has no voice chat button") -c 'no_voice') }
+      # The app offers voice chat only while the message box is empty (a
+      # draft puts Send in its place). The draft is cleared only when asked.
+      if (-not $start) {
+        $box = Prompt-Box $o.doc
+        $draft = ''
+        try { $draft = [string]$box.el.GetCurrentPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty) } catch {}
+        if ($draft.Trim() -and -not $A.clear) { throw (Final -m ("$($o.name) has an unsent message in its box (`"$($draft.Trim())`"), and Grok Bot offers voice chat only when the box is empty") -c 'draft') }
+        if ($draft.Trim()) {
+          $box.el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
+          for ($i = 0; $i -lt 15 -and -not $start; $i++) { Start-Sleep -Milliseconds 100; $start = Find (Page (Snapshot)) { param($x) $x.t -eq 'Button' -and $x.n -eq 'Start voice chat' } }
+        }
+      }
+      if (-not $start) { throw (Final -m ("$($o.name)'s chat shows no voice chat button") -c 'no_voice') }
       Invoke-Node $start
       $on = $false
       for ($i = 0; $i -lt 40 -and -not $on; $i++) {
