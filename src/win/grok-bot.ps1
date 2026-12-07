@@ -155,7 +155,7 @@ function Snapshot {
 function To-Node($el, $up) {
   $c = $el.Cached
   $v = ''
-  try { $v = [string]$el.GetCachedPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty, $true) } catch {}
+  try { $cv = $el.GetCachedPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty, $true); if ($cv -is [string]) { $v = $cv } } catch {}
   $n = [pscustomobject]@{ t = $c.ControlType.ProgrammaticName -replace '^ControlType\.', ''; n = [string]$c.Name; id = [string]$c.AutomationId; lt = [string]$c.LocalizedControlType; h = [string]$c.HelpText; v = $v; el = $el; k = New-Object System.Collections.ArrayList; up = $up }
   foreach ($kid in $el.CachedChildren) { [void]$n.k.Add((To-Node $kid $n)) }
   return $n
@@ -411,13 +411,39 @@ function Markdown-Of($x) {
 }
 
 # A card a message carries, as a quote: its title, then its text.
+# A card a message carries, as data the page draws: a post (author, handle,
+# when, text, the link it shows, its counts), a draft reply, or any other
+# card by its title and text.
 function Card-Of($region) {
-  $body = Markdown-Of $region
-  $title = $region.n
-  $lines = @()
-  if ($title) { $lines += "**$title**" }
-  if ($body) { $lines += ($body -split "`n") }
-  return (($lines | ForEach-Object { '> ' + $_ }) -join "`n")
+  $open = Find $region { param($x) $x.t -eq 'Button' -and $x.n -like 'Open post by *' }
+  $card = [ordered]@{ kind = 'card'; title = [string]$region.n; text = '' }
+  if ($region.n -like 'Draft reply*') { $card.kind = 'draft' }
+  elseif ($region.n -like 'Replied to*') { $card.kind = 'replied' }
+  elseif ($open) { $card.kind = 'post' }
+  if ($open) {
+    $card.author = (@(Text-Of $open) | Select-Object -First 1)
+    $card.verified = [bool](Find $open { param($x) $x.t -eq 'Image' -and $x.n -like 'Verified*' })
+    if ($open.n -match ' on (\S+)$') { $card.site = $Matches[1] }
+  }
+  # The line under the author: "@" "handle" " - 6h", straight under the card.
+  $line = (($region.k | Where-Object { $_.t -eq 'Text' -and $_.k.Count -eq 0 }) | ForEach-Object { $_.n }) -join ''
+  if ($line -match '@(\S+)') { $card.handle = $Matches[1] }
+  if ($line -match '\u00b7\s*(.+)$') { $card.ago = $Matches[1].Trim() }
+  # Its text: the group of text and inline links (a link shows its own words).
+  $bodies = @($region.k | Where-Object { $_.t -eq 'Group' -and (Find $_ { param($x) $x.t -eq 'Text' }) })
+  $parts = @()
+  foreach ($b in $bodies) {
+    $t = (($b.k | ForEach-Object { if ($_.t -eq 'Button') { $_.n } elseif ($_.t -eq 'Text') { $_.n } else { (@(Text-Of $_) -join '') } }) -join '').Trim()
+    if ($t -and $t -ne $card.author) { $parts += $t }
+  }
+  $card.text = ($parts -join "`n`n")
+  # A link preview: a button holding the site and the page's title.
+  $preview = $region.k | Where-Object { $_.t -eq 'Button' -and @(Text-Of $_).Count -ge 2 -and $_ -ne $open } | Select-Object -First 1
+  if ($preview) { $tt = @(Text-Of $preview); $card.link = [ordered]@{ site = $tt[0]; title = $tt[1] } }
+  $stats = @(FindAll $region { param($x) $x.t -eq 'Image' -and $x.n -match '^\S+ (replies|reply|reposts|repost|likes|like|views|view)$' } | ForEach-Object { $_.n })
+  if ($stats.Count) { $card.stats = $stats }
+  if (-not $card.text -and $card.kind -ne 'post') { $card.text = Markdown-Of $region }
+  return [pscustomobject]$card
 }
 
 function Parse-Group($g) {
@@ -433,8 +459,24 @@ function Parse-Group($g) {
   if (-not $inner) { $text = ($text -split "`n" | Where-Object { $_.Trim() -notmatch $TimeRe -and $_.Trim() -ne $g.sender }) -join "`n"; $text = ($text -replace "(`n\s*){3,}", "`n`n").Trim() }
   # Cards: regions inside the message, and in the groups that follow it.
   $cards = @()
-  foreach ($c in @(FindAll $g.node { param($x) $x.lt -eq 'region' }) + @($g.cards | ForEach-Object { FindAll $_ { param($x) $x.lt -eq 'region' } })) { $cards += Card-Of $c }
-  if ($cards.Count) { $text = (@($text) + $cards | Where-Object { $_ }) -join "`n`n" }
+  $seenCards = @{}
+  $regions = New-Object System.Collections.ArrayList
+  foreach ($r in (FindAll $g.node { param($x) $x.lt -eq 'region' })) { [void]$regions.Add($r) }
+  foreach ($grp in $g.cards) { foreach ($r in (FindAll $grp { param($x) $x.lt -eq 'region' })) { [void]$regions.Add($r) } }
+  foreach ($c in $regions) {
+    if (-not $c -or $c.lt -ne 'region') { continue }
+    $cd = Card-Of $c
+    $key = $cd.kind + '|' + $cd.author + '|' + $cd.text
+    if ($seenCards[$key]) { continue }
+    $seenCards[$key] = $true
+    $cards += $cd
+  }
+  # Without its cards the message's own text is only what was written.
+  if ($inner) {
+    $own = New-Object System.Collections.ArrayList
+    foreach ($p in $parts) { if (-not ($p.lt -eq 'region' -or (Find $p { param($x) $x.lt -eq 'region' }))) { Blocks $p $own } }
+    $text = ((($own -join "`n") -replace "(`n\s*){3,}", "`n`n") -replace "(?m)^((?:-|\d+\.) .*)`n`n(?=(?:-|\d+\.) )", "`$1`n").Trim()
+  }
   # A multiple-choice question: option buttons outside any card.
   $choices = New-Object System.Collections.ArrayList
   foreach ($b in (FindAll $g.node { param($x) $x.t -eq 'Button' -and $x.n })) {
@@ -444,6 +486,7 @@ function Parse-Group($g) {
     [void]$choices.Add($b.n)
   }
   $m = [ordered]@{ sender = $g.sender; time = $g.time; text = $text }
+  if ($cards.Count) { $m.cards = @($cards) }
   if ($choices.Count) {
     $lastLine = ($text -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
     $m.question = if ($lastLine) { $lastLine.Trim() } else { '' }
