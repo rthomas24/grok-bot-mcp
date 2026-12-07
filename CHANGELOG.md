@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-07
+
+### Added
+
+- macOS has everything Windows has: posts, drafts and link previews as structured cards, messages as Markdown, Bot names without status words (and their folder, pin and latest message), the Bot's computer, routines and voice, peeks that never switch a chat on screen, `run_in_background` (the app kept running hidden, started with the switches a hidden page needs), `restart_app`, a `serve` mode for many requests, a `tend` action that hands the app back when the person hides or closes it, and the keyboard given back to the app the person was in. Sending goes through the message box's value and its Send button; typing stays as the fallback.
+- The macOS script reads the page a level at a time, one Apple Event per property per level, instead of one per element.
+- Tests run the macOS script's logic under Node against a pretend app (`test/jxa-logic.test.mjs`).
+
+### Fixed
+
+- `send_message` found no reply when the app relabelled the sent message with its server's time: the message is now found by its text, else its time, and the wait follows the new label.
+- Windows: opening a chat no longer brings Grok Bot to the front. Clicks are posted to the window as mouse messages instead of accessibility clicks (Chromium activates its window for those), and with background mode a window the person is not using goes off screen before a click.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
@@ -39,6 +52,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Clipboard save and restore around each paste (all items and formats), with a transient marker for clipboard managers.
 - Claude Code plugin and marketplace, and a `grok-bot` Agent Skill for Claude Code, Codex and other agents.
 
+[1.3.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.3.0
 [1.2.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.2.0
 [1.1.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.1.0
 [1.0.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.0.0

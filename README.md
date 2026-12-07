@@ -164,8 +164,8 @@ Talk to your agent like you'd talk to a teammate who can see your Grok Bot windo
 | `send_message` | Opens the chat, types your message, presses Enter and waits for the reply. | `agent`, `message`, `wait_for_reply` (default true), `timeout_seconds` (default 180, max 900), `quiet_seconds` (default 12) |
 | `answer_choice` | Clicks an option on a multiple-choice question, by letter or by text. | `choice` (`"A"` or the start of the option text), `agent`, plus the same wait options |
 | `app_status` | Says whether Grok Bot is installed, running and readable. | none |
-| `restart_app` | Windows: restarts Grok Bot with its accessibility switch so the chats can be read. | none |
-| `run_in_background` | Windows: keeps Grok Bot running with its window off screen and out of the taskbar, so chats are read and written without it ever coming to the front; `on: false` shows it again. | `on` |
+| `restart_app` | Restarts Grok Bot with its accessibility switch so the chats can be read (needed on Windows). | none |
+| `run_in_background` | Keeps Grok Bot running out of sight (Windows: off screen and out of the taskbar; macOS: hidden), so chats are read and written without it ever coming to the front; `on: false` shows it again. | `on` |
 
 Agent names are case-insensitive, and a unique prefix works (`"res"` → `Researcher`). A reply looks like this:
 

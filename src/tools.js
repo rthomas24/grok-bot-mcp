@@ -48,7 +48,7 @@ const agentReplies = messages => messages.filter(m => m.sender !== 'You');
 
 // Wait for the agent's replies after the message labelled `marker` ("<sender> <time>"), until
 // the chat goes quiet or the agent asks a multiple-choice question.
-async function waitForReply({ agent, marker, timeoutS, quietS, signal, progress }) {
+async function waitForReply({ agent, marker, text, timeoutS, quietS, signal, progress }) {
   const started = Date.now();
   const deadline = started + timeoutS * 1000;
   let lastSeen = '';
@@ -56,7 +56,9 @@ async function waitForReply({ agent, marker, timeoutS, quietS, signal, progress 
   while (Date.now() < deadline && !signal?.aborted) {
     await sleep(POLL_MS, signal);
     if (signal?.aborted) break;
-    const replies = agentReplies((await grok('after', { marker })).messages);
+    const res = await grok('after', { marker, text });
+    if (res.marker) marker = res.marker; // the app relabelled the sent message with its server's time
+    const replies = agentReplies(res.messages);
     const last = replies[replies.length - 1];
     const seen = `${replies.length}\n${last ? last.text : ''}`;
     if (seen !== lastSeen) {
@@ -69,7 +71,7 @@ async function waitForReply({ agent, marker, timeoutS, quietS, signal, progress 
   }
   if (signal?.aborted) return { cancelled: true };
   // Read once more with the agent named, which reopens its chat if the user switched away.
-  const { found, messages } = await grok('after', { agent, marker });
+  const { found, messages } = await grok('after', { agent, marker, text });
   if (!found) {
     const recent = await grok('read', { agent, count: 5 });
     return { timedOut: false, replies: [], recent: recent.messages, note: `Couldn't find the message in ${agent}'s chat any more. These are its latest messages.` };
@@ -131,23 +133,21 @@ export const tools = [
   },
   {
     name: 'restart_app',
-    title: 'Restart Grok Bot so it can be read (Windows)',
-    description: 'Windows only. Close the Grok Bot desktop app and start it again with the accessibility switch Chromium reads, which Windows needs before it can read the chats. The Bots keep running in the cloud; only the window closes and reopens. Ask the user first.',
+    title: 'Restart Grok Bot so it can be read',
+    description: 'Close the Grok Bot desktop app and start it again with the accessibility switch Chromium reads (Windows needs it before it can read the chats; on macOS it also keeps a hidden app rendering). The Bots keep running in the cloud; only the window closes and reopens. Ask the user first.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'Restart Grok Bot so it can be read', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     handler: () => {
-      if (process.platform !== 'win32') throw new Error('restart_app is for Windows: on macOS the app is readable without a restart.');
       return serial(() => grok('relaunch'));
     },
   },
   {
     name: 'run_in_background',
-    title: 'Run Grok Bot in the background (Windows)',
-    description: 'Windows only. on: true keeps Grok Bot running with its window off screen and out of the taskbar (starting it, or restarting it with the switches a hidden page needs), so its chats can be read and written without the app ever coming to the front. on: false brings the window back where it was. Ask the user first when the app is open.',
+    title: 'Run Grok Bot in the background',
+    description: 'on: true keeps Grok Bot running out of sight (Windows: its window off screen and out of the taskbar; macOS: the app hidden, its Dock icon stays), starting it, or restarting it with the switches a hidden page needs, so its chats can be read and written without the app ever coming to the front. on: false shows it again. Ask the user first when the app is open.',
     inputSchema: { type: 'object', properties: { on: { type: 'boolean', description: 'true to hide the app away, false to show it again.' } }, required: ['on'], additionalProperties: false },
     annotations: { title: 'Run Grok Bot in the background', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     handler: args => {
-      if (process.platform !== 'win32') throw new Error('run_in_background is for Windows.');
       return serial(() => grok('background', { on: boolean(args, 'on', true) }));
     },
   },
@@ -200,7 +200,7 @@ export const tools = [
       return serial(async () => {
         const { marker, previous, ...sent } = await grok('send', { agent, message });
         if (!wait) return sent;
-        return { agent: sent.agent, ...(await waitForReply({ agent: sent.agent, marker, timeoutS, quietS, ...ctx })) };
+        return { agent: sent.agent, ...(await waitForReply({ agent: sent.agent, marker, text: message, timeoutS, quietS, ...ctx })) };
       });
     },
   },

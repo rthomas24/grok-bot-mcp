@@ -52,6 +52,11 @@ public static class GrokWin {
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref PT p);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern IntPtr SetProcessDpiAwarenessContext(IntPtr v);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -78,6 +83,8 @@ public static class GrokWin {
 "@
 
 $AE = [System.Windows.Automation.AutomationElement]
+# Screen coordinates as UI Automation gives them (per-monitor DPI aware).
+try { [void][GrokWin]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch {}
 
 # A definite answer (the app is not open, no such bot): retrying will not help.
 function Final([string]$m, [string]$c) { $e = New-Object System.Exception $m; $e.Data['final'] = $c; return $e }
@@ -90,6 +97,8 @@ $script:lastFg = $null
 # When the last action that clicked or typed in the app ended: a focus grab
 # soon after it is the app's doing, later ones are the person's.
 $script:lastActionAt = [DateTime]::MinValue
+# When the person left the app's window (tend).
+$script:leftAt = $null
 
 $MsgRe = '^(.+) (\d{1,2}:\d{2}:\d{2}(?:\s?[AP]M)?)$'
 $TimeRe = '^\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?$'
@@ -250,7 +259,7 @@ function Restore($prev, $now) {
     if (Is-Background (Window).MainWindowHandle) { return }
     # The click is enough: there is nothing to read back.
     $hit = Bot-Node (Page (Snapshot)) $prev
-    Keep-Focus { $hit.node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    Click-Node $hit.node
   } catch {}
 }
 
@@ -264,19 +273,59 @@ function Bot-Node($doc, [string]$want) {
   return $hit
 }
 
-function Invoke-Node($node) {
-  $script:committed = $true
+# Clicks a node. A mouse click posted to the window does not activate it the
+# way an accessibility click does (Chromium focuses the page for those, which
+# brings the window to the front); off screen it changes nothing the person
+# sees. The node must be in the window's view (it is scrolled there first);
+# otherwise the accessibility click is the fallback.
+function Click-Node($node) {
+  $h = (Window).MainWindowHandle
+  for ($try = 0; $try -lt 2; $try++) {
+    $r = $node.el.Current.BoundingRectangle
+    $cr = New-Object GrokWin+RECT
+    [void][GrokWin]::GetClientRect($h, [ref]$cr)
+    if (-not $r.IsEmpty -and $r.Width -gt 0) {
+      $pt = New-Object GrokWin+PT
+      $pt.X = [int]($r.X + [Math]::Min($r.Width / 2, 40)); $pt.Y = [int]($r.Y + $r.Height / 2)
+      [void][GrokWin]::ScreenToClient($h, [ref]$pt)
+      if ($pt.X -ge 0 -and $pt.Y -ge 0 -and $pt.X -lt $cr.Right -and $pt.Y -lt $cr.Bottom) {
+        $l = [IntPtr](($pt.Y -shl 16) -bor ($pt.X -band 0xffff))
+        [void][GrokWin]::PostMessage($h, 0x0200, [IntPtr]0, $l) # move
+        Start-Sleep -Milliseconds 20
+        [void][GrokWin]::PostMessage($h, 0x0201, [IntPtr]1, $l) # left down
+        Start-Sleep -Milliseconds 20
+        [void][GrokWin]::PostMessage($h, 0x0202, [IntPtr]0, $l) # left up
+        return
+      }
+    }
+    try { $node.el.GetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView(); Start-Sleep -Milliseconds 120 } catch { break }
+  }
   Keep-Focus { $node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 }
 
+# A click that acts (send, answer): never retried after it.
+function Invoke-Node($node) { $script:committed = $true; Click-Node $node }
+
 # Opens a bot's chat (when it is not the open one) and returns a fresh snapshot.
+# A click in the page brings a window on screen to the front (Chromium
+# activates it, and no window style or foreground lock stops that), but not
+# one kept off screen. So with background mode chosen (hide), a window the
+# person is not using goes back off screen before the click.
+function Hide-If-Unused {
+  if (-not $A.hide) { return }
+  $h = (Window).MainWindowHandle
+  if ((Is-Background $h) -or [GrokWin]::GetForegroundWindow() -eq $h) { return }
+  Set-Background $true
+}
+
 function Open-Bot([string]$want) {
+  Hide-If-Unused
   $snap = Snapshot
   $doc = Page $snap
   $hit = Bot-Node $doc $want
   if ((Current $doc) -ne $hit.name) {
     $before = @(Groups $doc | ForEach-Object { $_.label }) -join '|'
-    Keep-Focus { $hit.node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    Click-Node $hit.node
     # Done once the heading names the Bot and its messages have replaced the
     # last chat's (or there are none to show): read every 60 ms, up to 5 s.
     $seen = $null
@@ -517,6 +566,32 @@ function Last-Index($groups, [string]$label) {
   return -1
 }
 
+# The message a marker names. The app first shows a sent message with the
+# time it was typed and then with the time its server gives it, so a marker
+# can go stale: then it is the person's last message with the same text, else
+# their last one within a minute of the marker's time.
+function Find-Sent($groups, [string]$label, [string]$text) {
+  $i = Last-Index $groups $label
+  if ($i -ge 0) { return $i }
+  $want = ($text -replace '\s+', ' ').Trim()
+  if ($want) {
+    for ($k = $groups.Count - 1; $k -ge 0; $k--) {
+      if ($groups[$k].sender -ne 'You') { continue }
+      $t = ((Parse-Group $groups[$k]).text -replace '\s+', ' ').Trim()
+      if ($t -eq $want) { return $k }
+    }
+  }
+  if ($label -match $MsgRe) {
+    try {
+      $at = [DateTime]::Parse($Matches[2])
+      for ($k = $groups.Count - 1; $k -ge 0; $k--) {
+        if ($groups[$k].sender -eq 'You' -and [Math]::Abs(([DateTime]::Parse($groups[$k].time) - $at).TotalSeconds) -le 60) { return $k }
+      }
+    } catch {}
+  }
+  return -1
+}
+
 function Prompt-Box($doc) {
   $p = Find $doc { param($x) $x.t -eq 'Edit' -and $x.n -eq 'Prompt' }
   if (-not $p) { throw 'Could not find the message box' }
@@ -651,7 +726,7 @@ $Actions = @{
   # Background mode, kept up while the person uses their computer: when they
   # bring the app up themselves (start it again, its tray icon, Alt+Tab) its
   # window comes back where it was; when they close or minimize it, it goes
-  # back off screen, still running for Sundial. Run every second or two.
+  # back off screen, still running for this script. Run every second or two.
   tend = {
     $p = Main-Process
     if (-not $p) { return [ordered]@{ state = 'closed' } }
@@ -665,9 +740,14 @@ $Actions = @{
     if (-not [GrokWin]::IsWindowVisible($h) -or [GrokWin]::IsIconic($h)) {
       if ([GrokWin]::IsIconic($h)) { [void][GrokWin]::ShowWindow($h, 4) } # restored first, so its real place is kept
       Set-Background $true
-      if ($script:lastFg) { [void][GrokWin]::SetForegroundWindow($script:lastFg) }
       return [ordered]@{ state = 'background' }
     }
+    # Shown because the person brought it up: once they have left it for a
+    # few seconds it goes back off screen, so a click from elsewhere never
+    # brings it to the front.
+    if ($fg -eq $h) { $script:leftAt = $null; return [ordered]@{ state = 'shown' } }
+    if (-not $script:leftAt) { $script:leftAt = [DateTime]::Now }
+    if (([DateTime]::Now - $script:leftAt).TotalSeconds -ge 4) { $script:leftAt = $null; Set-Background $true; return [ordered]@{ state = 'background' } }
     [ordered]@{ state = 'shown' }
   }
 
@@ -766,9 +846,9 @@ $Actions = @{
     $switch = $A.agent -and (Is-Background (Window).MainWindowHandle)
     if ($switch) { $doc = (Open-Bot ([string]$A.agent)).doc } else { $doc = Page (Snapshot) }
     $gs = Groups $doc
-    $i = Last-Index $gs ([string]$A.marker)
+    $i = Find-Sent $gs ([string]$A.marker) ([string]$A.text)
     $msgs = @(); if ($i -ge 0) { for ($k = $i + 1; $k -lt $gs.Count; $k++) { $msgs += Parse-Group $gs[$k] } }
-    [ordered]@{ found = ($i -ge 0); messages = $msgs }
+    [ordered]@{ found = ($i -ge 0); messages = $msgs; marker = $(if ($i -ge 0) { $gs[$i].label } else { $null }) }
   }
 
   send = {
@@ -842,6 +922,7 @@ $Actions = @{
     if (-not $btn) { throw (Final -m ("No choice matching `"$($A.choice)`". Options: " + (($buttons | ForEach-Object { $_.n }) -join ' / ')) -c 'no_choice') }
     $gs = Groups $doc
     $marker = if ($gs.Count) { $gs[$gs.Count - 1].label } else { $null }
+    Hide-If-Unused
     Invoke-Node $btn
     Start-Sleep -Milliseconds 500
     [ordered]@{ agent = $name; chose = $btn.n; marker = $marker; previous = $prev }
