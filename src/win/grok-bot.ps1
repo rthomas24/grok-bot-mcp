@@ -6,6 +6,11 @@
 # with the action's arguments as JSON on stdin. Prints one line of JSON:
 # {"ok":true,"result":...} or {"ok":false,"error":"...","code":"..."}.
 #
+# The action "serve" keeps running instead and answers one request per line
+# of stdin, {"action":"...","args":{...}}, with one line each: starting
+# PowerShell and loading UI Automation take most of a second, so a caller
+# that makes many requests keeps one process.
+#
 # It reads and drives the app through UI Automation, the same way Narrator does.
 # Chromium (and so Grok Bot) only exposes the page to UI Automation when it was
 # started with --force-renderer-accessibility or a screen reader is running;
@@ -29,7 +34,7 @@ $StateFile = Join-Path $StateDir 'window.json'
 $Off = -32000
 
 $raw = ''
-try { if ([Console]::IsInputRedirected) { $raw = [Console]::In.ReadToEnd() } } catch {}
+if ($Action -ne 'serve') { try { if ([Console]::IsInputRedirected) { $raw = [Console]::In.ReadToEnd() } } catch {} }
 $A = if ($raw.Trim()) { $raw | ConvertFrom-Json } else { New-Object psobject }
 if ($A.appName) { $AppName = [string]$A.appName }
 # Tests point the script at another window: a process name and a title.
@@ -235,7 +240,13 @@ function Current($doc) {
 # the app stays where they left it.
 function Restore($prev, $now) {
   if (-not $prev -or $prev -eq $now) { return }
-  try { $null = Open-Bot $prev } catch {}
+  try {
+    # Nobody sees the chat in background mode: it stays where it is.
+    if (Is-Background (Window).MainWindowHandle) { return }
+    # The click is enough: there is nothing to read back.
+    $hit = Bot-Node (Page (Snapshot)) $prev
+    Keep-Focus { $hit.node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  } catch {}
 }
 
 function Bot-Node($doc, [string]$want) {
@@ -259,14 +270,20 @@ function Open-Bot([string]$want) {
   $doc = Page $snap
   $hit = Bot-Node $doc $want
   if ((Current $doc) -ne $hit.name) {
+    $before = @(Groups $doc | ForEach-Object { $_.label }) -join '|'
     Keep-Focus { $hit.node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
-    for ($i = 0; $i -lt 20; $i++) {
-      Start-Sleep -Milliseconds 250
+    # Done once the heading names the Bot and its messages have replaced the
+    # last chat's (or there are none to show): read every 60 ms, up to 5 s.
+    $seen = $null
+    for ($i = 0; $i -lt 80; $i++) {
+      Start-Sleep -Milliseconds 60
       $snap = Snapshot; $doc = Page $snap
-      if ((Current $doc) -eq $hit.name) { break }
+      if ((Current $doc) -ne $hit.name) { continue }
+      $now = @(Groups $doc | ForEach-Object { $_.label }) -join '|'
+      if ($now -and $now -ne $before -and $now -eq $seen) { break } # the same twice: settled
+      if (-not $now -and $i -gt 15) { break } # an empty chat
+      $seen = $now
     }
-    Start-Sleep -Milliseconds 400
-    $snap = Snapshot; $doc = Page $snap
   }
   return [pscustomobject]@{ name = $hit.name; doc = $doc }
 }
@@ -500,8 +517,9 @@ function Set-Background([bool]$on) {
 function Keep-Focus([scriptblock]$fn) {
   $prev = [GrokWin]::GetForegroundWindow()
   & $fn
-  Start-Sleep -Milliseconds 150
   $h = (Window).MainWindowHandle
+  if (Is-Background $h) { return } # off screen, the app does not take the keyboard; Give-Back checks at the end
+  Start-Sleep -Milliseconds 120
   if ($prev -ne [IntPtr]::Zero -and $prev -ne $h -and [GrokWin]::GetForegroundWindow() -eq $h) {
     for ($i = 0; $i -lt 3 -and [GrokWin]::GetForegroundWindow() -ne $prev; $i++) {
       [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
@@ -671,8 +689,8 @@ $Actions = @{
     try {
       Keep-Focus { $box.el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($message) }
       $sendBtn = $null
-      for ($i = 0; $i -lt 12 -and -not $sendBtn; $i++) {
-        Start-Sleep -Milliseconds 150
+      for ($i = 0; $i -lt 40 -and -not $sendBtn; $i++) {
+        Start-Sleep -Milliseconds 40
         $sendBtn = Find (Page (Snapshot)) { param($x) $x.t -eq 'Button' -and $x.n -eq 'Send message' }
       }
       if ($sendBtn) { Invoke-Node $sendBtn; $typed = $true }
@@ -692,8 +710,8 @@ $Actions = @{
       if ([GrokWin]::GetForegroundWindow() -ne (Window).MainWindowHandle) { throw (Final -m ("$AppName lost focus before the message was sent. Check its message box before sending again.") -c 'not_front') }
       [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     }
-    for ($i = 0; $i -lt 24; $i++) {
-      Start-Sleep -Milliseconds 250
+    for ($i = 0; $i -lt 120; $i++) {
+      Start-Sleep -Milliseconds 50
       try { $gs = Groups (Page (Snapshot)) } catch { continue }
       for ($k = $gs.Count - 1; $k -ge 0; $k--) {
         if ($gs[$k].sender -eq 'You' -and -not $seen[$gs[$k].label]) { return [ordered]@{ agent = $o.name; sent = $true; time = $gs[$k].time; marker = $gs[$k].label; previous = $prev } }
@@ -734,39 +752,61 @@ $Actions = @{
 
 function Out-Json($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress -Depth 8)) }
 
-$fn = $Actions[$Action]
-if (-not $fn) { Out-Json @{ ok = $false; error = "Unknown action $Action"; code = 'bad_action' }; exit 0 }
-$err = $null
-# Whatever window had the keyboard when the action started gets it back at the
-# end, unless the action is the one that shows the app (background off).
-$startFg = [GrokWin]::GetForegroundWindow()
-function Give-Back {
-  if ($Action -eq 'background' -and -not $A.on) { return }
-  if ($Action -eq 'status' -or $Action -eq 'list_agents') { return }
-  try {
-    $h = (Main-Process).MainWindowHandle
-    for ($i = 0; $i -lt 6; $i++) {
-      Start-Sleep -Milliseconds 120
-      if (-not $h -or $startFg -eq [IntPtr]::Zero -or $startFg -eq $h -or [GrokWin]::GetForegroundWindow() -ne $h) { continue }
-      [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
-      [GrokWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-      [void][GrokWin]::SetForegroundWindow($startFg)
-    }
-  } catch {}
-}
-# The tree can be briefly empty while the app re-renders, so lookups get a few tries.
-for ($try = 0; $try -lt 4; $try++) {
-  try {
-    $res = & $fn
-    Give-Back
-    Out-Json ([ordered]@{ ok = $true; result = $res })
-    exit 0
-  } catch {
-    $err = $_.Exception
-    if ($err.Data['final'] -or $script:committed) { break }
-    Start-Sleep -Milliseconds 700
+function Run-Action([string]$Action, $Args1) {
+  $script:A = if ($Args1) { $Args1 } else { New-Object psobject }
+  $script:committed = $false
+  $fn = $Actions[$Action]
+  if (-not $fn) { return [ordered]@{ ok = $false; error = "Unknown action $Action"; code = 'bad_action' } }
+  # Whatever window had the keyboard when the action started gets it back at
+  # the end, unless the action is the one that shows the app (background off).
+  $startFg = [GrokWin]::GetForegroundWindow()
+  $giveBack = {
+    if (($Action -eq 'background' -and -not $A.on) -or $Action -eq 'status' -or $Action -eq 'list_agents') { return }
+    try {
+      $h = (Main-Process).MainWindowHandle
+      $tries = if ($h -and (Is-Background $h)) { 2 } else { 4 }
+      for ($i = 0; $i -lt $tries; $i++) {
+        if ($i) { Start-Sleep -Milliseconds 60 }
+        if (-not $h -or $startFg -eq [IntPtr]::Zero -or $startFg -eq $h -or [GrokWin]::GetForegroundWindow() -ne $h) { continue }
+        [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+        [GrokWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+        [void][GrokWin]::SetForegroundWindow($startFg)
+      }
+    } catch {}
   }
+  $err = $null
+  # The tree can be briefly empty while the app re-renders, so lookups get a few tries.
+  for ($try = 0; $try -lt 4; $try++) {
+    try {
+      $res = & $fn
+      & $giveBack
+      return [ordered]@{ ok = $true; result = $res }
+    } catch {
+      $err = $_.Exception
+      if ($err.Data['final'] -or $script:committed) { break }
+      Start-Sleep -Milliseconds 300
+    }
+  }
+  & $giveBack
+  $code = if ($err.Data['final']) { $err.Data['final'] } else { 'error' }
+  return [ordered]@{ ok = $false; error = [string]$err.Message; code = $code }
 }
-Give-Back
-$code = if ($err.Data['final']) { $err.Data['final'] } else { 'error' }
-Out-Json ([ordered]@{ ok = $false; error = [string]$err.Message; code = $code })
+
+if ($Action -eq 'serve') {
+  while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line) { break }
+    if (-not $line.Trim()) { continue }
+    try {
+      $req = $line | ConvertFrom-Json
+      if ($req.args -and $req.args.appName) { $AppName = [string]$req.args.appName }
+      $ProcName = if ($req.args -and $req.args.processName) { [string]$req.args.processName } else { $AppName }
+      $Title = if ($req.args) { [string]$req.args.windowTitle } else { '' }
+      Out-Json (Run-Action ([string]$req.action) $req.args)
+    } catch {
+      Out-Json ([ordered]@{ ok = $false; error = [string]$_.Exception.Message; code = 'error' })
+    }
+  }
+  exit 0
+}
+Out-Json (Run-Action $Action $A)
