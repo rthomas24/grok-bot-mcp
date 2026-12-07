@@ -85,6 +85,8 @@ function Final([string]$m, [string]$c) { $e = New-Object System.Exception $m; $e
 # Set once a keystroke or click has reached the app: after that an action is
 # never retried, so a flaky read cannot make it send the same message twice.
 $script:committed = $false
+# The window that last had the keyboard while the app was not in front.
+$script:lastFg = $null
 
 $MsgRe = '^(.+) (\d{1,2}:\d{2}:\d{2}(?:\s?[AP]M)?)$'
 $TimeRe = '^\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?$'
@@ -774,11 +776,24 @@ function Run-Action([string]$Action, $Args1) {
   # Whatever window had the keyboard when the action started gets it back at
   # the end, unless the action is the one that shows the app (background off).
   $startFg = [GrokWin]::GetForegroundWindow()
+  # An off-screen window never needs the keyboard: if it took it (a moment
+  # after an earlier action), the window that had it last gets it back now.
+  try {
+    $mp = Main-Process
+    if ($mp -and $startFg -eq $mp.MainWindowHandle -and $script:lastFg -and (Is-Background $mp.MainWindowHandle)) {
+      [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+      [GrokWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+      [void][GrokWin]::SetForegroundWindow($script:lastFg)
+      $startFg = $script:lastFg
+    } elseif ($mp -and $startFg -ne $mp.MainWindowHandle -and $startFg -ne [IntPtr]::Zero) {
+      $script:lastFg = $startFg
+    }
+  } catch {}
   $giveBack = {
     if (($Action -eq 'background' -and -not $A.on) -or $Action -eq 'status' -or $Action -eq 'list_agents') { return }
     try {
       $h = (Main-Process).MainWindowHandle
-      $tries = if ($h -and (Is-Background $h)) { 2 } else { 4 }
+      $tries = if ($h -and (Is-Background $h)) { 5 } else { 4 }
       for ($i = 0; $i -lt $tries; $i++) {
         if ($i) { Start-Sleep -Milliseconds 60 }
         if (-not $h -or $startFg -eq [IntPtr]::Zero -or $startFg -eq $h -or [GrokWin]::GetForegroundWindow() -ne $h) { continue }
