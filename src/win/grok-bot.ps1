@@ -205,7 +205,13 @@ function Page($snap) {
 function Sidebar($doc) {
   $s = Find $doc { param($x) $x.n -eq 'Bot list' }
   if (-not $s) { $s = Find $doc { param($x) $x.n -eq 'Bots' -and $x.t -eq 'Group' } }
-  if (-not $s) { throw 'Could not find the bot list in the sidebar' }
+  if (-not $s) {
+    # A dialog (the app's settings) covers the sidebar: it is closed, and the
+    # action tried again.
+    $close = Find $doc { param($x) $x.t -eq 'Button' -and $x.n -eq 'Close dialog' }
+    if ($close) { Click-Node $close; Start-Sleep -Milliseconds 400 }
+    throw 'Could not find the bot list in the sidebar'
+  }
   return $s
 }
 
@@ -628,7 +634,9 @@ function Set-Background([bool]$on) {
     try { $w = Get-Content -Raw $StateFile | ConvertFrom-Json } catch {}
     [void][GrokWin]::ShowWindow($h, 0)
     [void][GrokWin]::SetWindowLong($h, -20, ($ex -band (-bnot 0x80)) -bor 0x40000)
-    if ($w) { [void][GrokWin]::SetWindowPos($h, [IntPtr]::Zero, [int]$w.x, [int]$w.y, [int]$w.w, [int]$w.h, 0x0004) }
+    # Back where it was, if that is still on a screen.
+    $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    if ($w -and ([int]$w.x + 100) -lt $vs.Right -and ([int]$w.x + [int]$w.w - 100) -gt $vs.Left -and [int]$w.y -ge $vs.Top -and ([int]$w.y + 40) -lt $vs.Bottom) { [void][GrokWin]::SetWindowPos($h, [IntPtr]::Zero, [int]$w.x, [int]$w.y, [int]$w.w, [int]$w.h, 0x0004) }
     else { [void][GrokWin]::SetWindowPos($h, [IntPtr]::Zero, 80, 80, 1280, 860, 0x0004) }
     [void][GrokWin]::ShowWindow($h, 5)
     Front ([pscustomobject]@{ MainWindowHandle = $h })
@@ -787,6 +795,52 @@ $Actions = @{
       }
     }
     [ordered]@{ background = $on; readable = $readable }
+  }
+
+  # The plan and how much of its weekly allowance is used, as the account
+  # menu and its Usage settings show them. It opens that menu (and the
+  # settings, for when it resets) and closes them again, so it runs only when
+  # the window is off screen, unless force.
+  usage = {
+    $h = (Window).MainWindowHandle
+    if (-not $A.force -and -not (Is-Background $h)) { return [ordered]@{ skipped = $true } }
+    $doc = Page (Snapshot)
+    # The account button sits just before Connect apps at the foot of the sidebar.
+    $connect = Find $doc { param($x) $x.t -eq 'Button' -and $x.n -eq 'Connect apps' }
+    $account = $null
+    if ($connect) {
+      $sib = @($connect.up.k)
+      $i = [Array]::IndexOf($sib, $connect)
+      for ($k = $i - 1; $k -ge 0 -and -not $account; $k--) { if ($sib[$k].t -eq 'Button' -and $sib[$k].n) { $account = $sib[$k] } }
+    }
+    if (-not $account) { throw 'Could not find the account menu' }
+    $item = { Find (Page (Snapshot)) { param($x) $x.lt -eq 'menu item' -and $x.n -match '\d+% used$' } }
+    $mi = & $item
+    if (-not $mi) {
+      Click-Node $account
+      for ($i = 0; $i -lt 20 -and -not ($mi = & $item); $i++) { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $mi) { throw 'The account menu shows no usage' }
+    $out = [ordered]@{}
+    if ($mi.n -match '^(.*?)\s*(\d+)% used$') { $out.plan = $Matches[1].Trim(); $out.percent = [int]$Matches[2] }
+    # Its settings say when the week resets.
+    Click-Node $mi
+    $meter = $null
+    for ($i = 0; $i -lt 30 -and -not $meter; $i++) {
+      Start-Sleep -Milliseconds 100
+      $d2 = Page (Snapshot)
+      $meter = Find $d2 { param($x) $x.n -match '^Weekly usage: \d+% used' }
+    }
+    if ($meter) {
+      if ($meter.n -match '(\d+)% used') { $out.percent = [int]$Matches[1] }
+      $reset = Find $d2 { param($x) $x.t -eq 'Text' -and $x.n -match '^Resets ' }
+      if ($reset) { $out.resets = $reset.n }
+      $period = Find $d2 { param($x) $x.t -eq 'Text' -and $x.n -match 'of your weekly limit' }
+      if ($period -and $period.n -match '\u00b7\s*(.+)$') { $out.period = $Matches[1].Trim() }
+      $close = Find $d2 { param($x) $x.t -eq 'Button' -and $x.n -eq 'Close dialog' }
+      if ($close) { Click-Node $close }
+    }
+    $out
   }
 
   list_agents = {

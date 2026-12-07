@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - macOS has everything Windows has: posts, drafts and link previews as structured cards, messages as Markdown, Bot names without status words (and their folder, pin and latest message), the Bot's computer, routines and voice, peeks that never switch a chat on screen, `run_in_background` (the app kept running hidden, started with the switches a hidden page needs), `restart_app`, a `serve` mode for many requests, a `tend` action that hands the app back when the person hides or closes it, and the keyboard given back to the app the person was in. Sending goes through the message box's value and its Send button; typing stays as the fallback.
 - The macOS script reads the page a level at a time, one Apple Event per property per level, instead of one per element.
 - Tests run the macOS script's logic under Node against a pretend app (`test/jxa-logic.test.mjs`).
+- `plan_usage`: the plan, its weekly usage and when it resets, read from the app's account menu and usage settings.
+- A settings dialog left open over the sidebar is closed before the Bots are read.
 
 ### Fixed
 

@@ -242,7 +242,13 @@ function press(node) {
 
 function sidebar(doc) {
   const s = find(doc, x => x.n === 'Bot list') || find(doc, x => x.n === 'Bots' && x.t === 'Group');
-  if (!s) throw new Error('Could not find the bot list in the sidebar');
+  if (!s) {
+    // A dialog (the app's settings) covers the sidebar: it is closed, and the
+    // action tried again.
+    const close = find(doc, x => x.t === 'Button' && x.n === 'Close dialog');
+    if (close) { press(close); sleep(0.4); }
+    throw new Error('Could not find the bot list in the sidebar');
+  }
   return s;
 }
 
@@ -672,6 +678,43 @@ const actions = {
       }
     } catch (e) {}
     return { state: 'shown' };
+  },
+
+  // The plan and how much of its weekly allowance is used, as the account
+  // menu and its usage settings show them. It opens and closes them, so it
+  // runs only while the app is hidden, unless force.
+  usage() {
+    if (!A.force && !isHidden()) return { skipped: true };
+    const doc = page(snapshot());
+    const connect = find(doc, x => x.t === 'Button' && x.n === 'Connect apps');
+    let account = null;
+    if (connect && connect.up) {
+      const sib = connect.up.k;
+      for (let k = sib.indexOf(connect) - 1; k >= 0 && !account; k--) if (sib[k].t === 'Button' && sib[k].n) account = sib[k];
+    }
+    if (!account) throw new Error('Could not find the account menu');
+    const item = () => find(page(snapshot()), x => /menu item/.test(x.lt) && /\d+% used$/.test(x.n));
+    let mi = item();
+    if (!mi) { press(account); for (let i = 0; i < 20 && !(mi = item()); i++) sleep(0.1); }
+    if (!mi) throw new Error('The account menu shows no usage');
+    const out = {};
+    const m = /^(.*?)\s*(\d+)% used$/.exec(mi.n);
+    if (m) { out.plan = m[1].trim(); out.percent = Number(m[2]); }
+    press(mi);
+    let meter = null, d2 = null;
+    for (let i = 0; i < 30 && !meter; i++) { sleep(0.1); d2 = page(snapshot()); meter = find(d2, x => /^Weekly usage: \d+% used/.test(x.n)); }
+    if (meter) {
+      const p = /(\d+)% used/.exec(meter.n);
+      if (p) out.percent = Number(p[1]);
+      const reset = find(d2, x => x.t === 'Text' && /^Resets /.test(x.n));
+      if (reset) out.resets = reset.n;
+      const period = find(d2, x => x.t === 'Text' && /of your weekly limit/.test(x.n));
+      const pm = period && new RegExp(MIDDOT + '\\s*(.+)$').exec(period.n);
+      if (pm) out.period = pm[1].trim();
+      const close = find(d2, x => x.t === 'Button' && x.n === 'Close dialog');
+      if (close) press(close);
+    }
+    return out;
   },
 
   list_agents() {

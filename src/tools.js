@@ -152,6 +152,14 @@ export const tools = [
     },
   },
   {
+    name: 'plan_usage',
+    title: 'Grok Bot plan usage',
+    description: 'The Grok Bot plan and how much of its weekly allowance is used, with when it resets, as the app shows them. It opens and closes the account menu of the app, so by default it reads only while the app runs in the background; force reads it anyway.',
+    inputSchema: { type: 'object', properties: { force: { type: 'boolean', description: 'Read even while the app is on screen (its menu opens and closes).' } }, additionalProperties: false },
+    annotations: { title: 'Grok Bot plan usage', readOnlyHint: true, openWorldHint: false },
+    handler: args => serial(() => grok('usage', { force: boolean(args, 'force', false) })),
+  },
+  {
     name: 'list_agents',
     title: 'List Grok Bot agents',
     description: 'List the agents (Bots) in the Grok Bot desktop app sidebar, and which chat is open. On Windows each Bot also comes with its folder and the start of its latest message, and notices are what the app shows over the chat (for example a plan that cannot send). Call this first to check that the app is reachable.',
