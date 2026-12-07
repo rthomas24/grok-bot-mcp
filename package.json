@@ -1,6 +1,6 @@
 {
   "name": "grok-bot-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "MCP server that lets Claude Code, Codex, Cursor and any MCP client drive the Grok Bot desktop app on macOS and Windows: list your Bots, read chats, send messages and answer their questions.",
   "keywords": [
     "mcp",

@@ -143,7 +143,7 @@ On Windows the server reads the app through UI Automation, the same way Narrator
    & "$env:LOCALAPPDATA\Programs\Grok Bot\Grok Bot.exe" --force-renderer-accessibility
    ```
 
-Sending a message brings the Grok Bot window to the front for a moment, pastes the message and presses Enter, then puts back the text that was on your clipboard.
+Reading another Bot's chat opens it for a moment and then opens the chat you had open again; the window is never brought to the front, and the keyboard stays where it was. A message is put in the Bot's message box and sent with its Send button, so nothing is typed. With `run_in_background` the app keeps running with its window hidden away, started by the server if it is closed.
 
 ## Try it
 
@@ -165,6 +165,7 @@ Talk to your agent like you'd talk to a teammate who can see your Grok Bot windo
 | `answer_choice` | Clicks an option on a multiple-choice question, by letter or by text. | `choice` (`"A"` or the start of the option text), `agent`, plus the same wait options |
 | `app_status` | Says whether Grok Bot is installed, running and readable. | none |
 | `restart_app` | Windows: restarts Grok Bot with its accessibility switch so the chats can be read. | none |
+| `run_in_background` | Windows: keeps Grok Bot running with its window off screen and out of the taskbar, so chats are read and written without it ever coming to the front; `on: false` shows it again. | `on` |
 
 Agent names are case-insensitive, and a unique prefix works (`"res"` → `Researcher`). A reply looks like this:
 

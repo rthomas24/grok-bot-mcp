@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-07
+
+### Added
+
+- `run_in_background` (Windows): Grok Bot keeps running with its window off screen and out of the taskbar, started or restarted with the switches a hidden page needs, so chats are read and written without the app ever showing.
+- Windows messages come back as Markdown (paragraphs, bold, links with their addresses, lists, post and draft cards), and `read_messages` gives the Bot's computer, routines and voice when the app shows them.
+
+### Changed
+
+- Windows: reading another chat opens the one you had open again, the window is never brought to the front, and the keyboard goes back where it was. Messages go in through the message box's value and its Send button instead of the clipboard and keystrokes (those stay as a fallback).
+- Bot names no longer carry the app's status words (Main Bot, Working, Unread activity); `list_agents` gives them as fields.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added
@@ -27,5 +39,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - Clipboard save and restore around each paste (all items and formats), with a transient marker for clipboard managers.
 - Claude Code plugin and marketplace, and a `grok-bot` Agent Skill for Claude Code, Codex and other agents.
 
+[1.2.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.2.0
 [1.1.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.1.0
 [1.0.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.0.0

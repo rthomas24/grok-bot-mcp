@@ -141,6 +141,17 @@ export const tools = [
     },
   },
   {
+    name: 'run_in_background',
+    title: 'Run Grok Bot in the background (Windows)',
+    description: 'Windows only. on: true keeps Grok Bot running with its window off screen and out of the taskbar (starting it, or restarting it with the switches a hidden page needs), so its chats can be read and written without the app ever coming to the front. on: false brings the window back where it was. Ask the user first when the app is open.',
+    inputSchema: { type: 'object', properties: { on: { type: 'boolean', description: 'true to hide the app away, false to show it again.' } }, required: ['on'], additionalProperties: false },
+    annotations: { title: 'Run Grok Bot in the background', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    handler: args => {
+      if (process.platform !== 'win32') throw new Error('run_in_background is for Windows.');
+      return serial(() => grok('background', { on: boolean(args, 'on', true) }));
+    },
+  },
+  {
     name: 'list_agents',
     title: 'List Grok Bot agents',
     description: 'List the agents (Bots) in the Grok Bot desktop app sidebar, and which chat is open. On Windows each Bot also comes with its folder and the start of its latest message, and notices are what the app shows over the chat (for example a plan that cannot send). Call this first to check that the app is reachable.',
@@ -164,7 +175,7 @@ export const tools = [
     handler: args => {
       const agent = string(args, 'agent');
       const count = number(args, 'count', { min: 1, max: 50, fallback: 10, integer: true });
-      return serial(() => grok('read', { agent, count }));
+      return serial(() => grok('read', { agent, count, restore: true }));
     },
   },
   {
@@ -187,7 +198,7 @@ export const tools = [
       const message = string(args, 'message', true);
       const { wait, timeoutS, quietS } = waitArgs(args);
       return serial(async () => {
-        const { marker, ...sent } = await grok('send', { agent, message });
+        const { marker, previous, ...sent } = await grok('send', { agent, message });
         if (!wait) return sent;
         return { agent: sent.agent, ...(await waitForReply({ agent: sent.agent, marker, timeoutS, quietS, ...ctx })) };
       });

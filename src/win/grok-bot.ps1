@@ -20,6 +20,13 @@ $ProgressPreference = 'SilentlyContinue'
 
 $AppName = 'Grok Bot'
 $Switch = '--force-renderer-accessibility'
+# With these the page keeps running and its tree keeps up to date while the
+# window is off screen or covered (background mode).
+$Switches = @($Switch, '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion')
+# Background mode keeps the window's real place here, to put it back.
+$StateDir = Join-Path $env:LOCALAPPDATA 'grok-bot-mcp'
+$StateFile = Join-Path $StateDir 'window.json'
+$Off = -32000
 
 $raw = ''
 try { if ([Console]::IsInputRedirected) { $raw = [Console]::In.ReadToEnd() } } catch {}
@@ -38,6 +45,30 @@ public static class GrokWin {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  // The app's main window: its top-level Chromium window with a title, shown or not.
+  public static IntPtr Find(int[] pids, string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (Array.IndexOf(pids, (int)pid) < 0) return true;
+      var c = new System.Text.StringBuilder(64); GetClassName(h, c, 64);
+      var t = new System.Text.StringBuilder(256); GetWindowText(h, t, 256);
+      if (c.ToString() == "Chrome_WidgetWin_1" && t.Length > 0 && (title == "" || t.ToString().Contains(title))) { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
 }
 "@
 
@@ -60,8 +91,16 @@ function Exe-Path {
   return $null
 }
 
+# The app's main window, shown or kept off screen in background mode, as an
+# object with MainWindowHandle and Id.
 function Main-Process {
-  Get-Process -Name $ProcName -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and (-not $Title -or $_.MainWindowTitle -like "*$Title*") } | Select-Object -First 1
+  $ps = @(Get-Process -Name $ProcName -ErrorAction SilentlyContinue)
+  if (-not $ps.Count) { return $null }
+  $want = if ($Title) { $Title } elseif ($ProcName -eq $AppName) { $AppName } else { '' }
+  $h = [GrokWin]::Find([int[]]@($ps | ForEach-Object { $_.Id }), $want)
+  if ($h -eq [IntPtr]::Zero) { return $null }
+  $owner = 0; [void][GrokWin]::GetWindowThreadProcessId($h, [ref]$owner)
+  return [pscustomobject]@{ MainWindowHandle = $h; Id = [int]$owner }
 }
 
 function Window {
@@ -211,7 +250,7 @@ function Bot-Node($doc, [string]$want) {
 
 function Invoke-Node($node) {
   $script:committed = $true
-  $node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Keep-Focus { $node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 }
 
 # Opens a bot's chat (when it is not the open one) and returns a fresh snapshot.
@@ -220,7 +259,7 @@ function Open-Bot([string]$want) {
   $doc = Page $snap
   $hit = Bot-Node $doc $want
   if ((Current $doc) -ne $hit.name) {
-    $hit.node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Keep-Focus { $hit.node.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
     for ($i = 0; $i -lt 20; $i++) {
       Start-Sleep -Milliseconds 250
       $snap = Snapshot; $doc = Page $snap
@@ -419,6 +458,62 @@ function Prompt-Box($doc) {
   return $p
 }
 
+# Whether the window is kept off screen (background mode).
+function Is-Background($h) {
+  $r = New-Object GrokWin+RECT
+  [void][GrokWin]::GetWindowRect($h, [ref]$r)
+  return $r.Left -le ($Off + 1000) -and $r.Top -le ($Off + 1000)
+}
+
+# Moves the window off screen and out of the taskbar (on), or back to where
+# it was (off). Its place is kept in a file between the two.
+function Set-Background([bool]$on) {
+  $h = (Window).MainWindowHandle
+  $ex = [GrokWin]::GetWindowLong($h, -20)
+  if ($on) {
+    if (-not (Is-Background $h)) {
+      $r = New-Object GrokWin+RECT
+      [void][GrokWin]::GetWindowRect($h, [ref]$r)
+      if ($r.Right - $r.Left -gt 200) {
+        New-Item -ItemType Directory -Force $StateDir | Out-Null
+        @{ x = $r.Left; y = $r.Top; w = $r.Right - $r.Left; h = $r.Bottom - $r.Top } | ConvertTo-Json -Compress | Set-Content -Encoding ascii $StateFile
+      }
+    }
+    [void][GrokWin]::ShowWindow($h, 0)
+    [void][GrokWin]::SetWindowLong($h, -20, ($ex -bor 0x80) -band (-bnot 0x40000)) # a tool window: no taskbar button
+    [void][GrokWin]::ShowWindow($h, 4) # shown (so the page keeps running), not restored to the front
+    [void][GrokWin]::SetWindowPos($h, [IntPtr]1, $Off, $Off, 1280, 860, 0x0010)
+  } else {
+    $w = $null
+    try { $w = Get-Content -Raw $StateFile | ConvertFrom-Json } catch {}
+    [void][GrokWin]::ShowWindow($h, 0)
+    [void][GrokWin]::SetWindowLong($h, -20, ($ex -band (-bnot 0x80)) -bor 0x40000)
+    if ($w) { [void][GrokWin]::SetWindowPos($h, [IntPtr]::Zero, [int]$w.x, [int]$w.y, [int]$w.w, [int]$w.h, 0x0004) }
+    else { [void][GrokWin]::SetWindowPos($h, [IntPtr]::Zero, 80, 80, 1280, 860, 0x0004) }
+    [void][GrokWin]::ShowWindow($h, 5)
+    Front ([pscustomobject]@{ MainWindowHandle = $h })
+  }
+}
+
+# Runs fn (a click in the app) and gives the keyboard back to the window that
+# had it: a click makes Chromium bring its window to the front.
+function Keep-Focus([scriptblock]$fn) {
+  $prev = [GrokWin]::GetForegroundWindow()
+  & $fn
+  Start-Sleep -Milliseconds 150
+  $h = (Window).MainWindowHandle
+  if ($prev -ne [IntPtr]::Zero -and $prev -ne $h -and [GrokWin]::GetForegroundWindow() -eq $h) {
+    for ($i = 0; $i -lt 3 -and [GrokWin]::GetForegroundWindow() -ne $prev; $i++) {
+      [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+      [GrokWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+      [void][GrokWin]::SetForegroundWindow($prev)
+      Start-Sleep -Milliseconds 80
+    }
+    # Behind the window that has the keyboard again, unless it is off screen.
+    if (-not (Is-Background $h)) { [void][GrokWin]::SetWindowPos($h, [IntPtr]1, 0, 0, 0, 0, 0x0013) }
+  }
+}
+
 # Brings the window to the front: Windows lets a background program do that
 # only right after a key press, so it taps Alt first.
 function Front($p) {
@@ -469,7 +564,8 @@ $Actions = @{
       try { $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine; $switched = $cmd -like "*$Switch*" } catch {}
       try { $null = Page (Snapshot); $readable = $true } catch {}
     }
-    [ordered]@{ platform = 'windows'; installed = [bool]$path; path = $path; version = $version; running = [bool]$any; window = [bool]$p; pid = $(if ($any) { $any.Id } else { $null }); readable = $readable; accessibilitySwitch = $switched; icon = $icon }
+    $bg = [bool]($p -and (Is-Background $p.MainWindowHandle))
+    [ordered]@{ background = $bg; platform = 'windows'; installed = [bool]$path; path = $path; version = $version; running = [bool]$any; window = [bool]$p; pid = $(if ($any) { $any.Id } else { $null }); readable = $readable; accessibilitySwitch = $switched; icon = $icon }
   }
 
   # Closes the app and starts it again with the accessibility switch.
@@ -478,12 +574,36 @@ $Actions = @{
     if (-not $path) { throw (Final -m ("$AppName is not installed for this user.") -c 'not_installed') }
     Get-Process -Name $AppName -ErrorAction SilentlyContinue | Stop-Process -Force
     for ($i = 0; $i -lt 40 -and (Get-Process -Name $AppName -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
-    Start-Process -FilePath $path -ArgumentList $Switch | Out-Null
+    Start-Process -FilePath $path -ArgumentList $Switches | Out-Null
     for ($i = 0; $i -lt 80; $i++) {
       Start-Sleep -Milliseconds 500
-      try { $null = Bots (Page (Snapshot)); return [ordered]@{ relaunched = $true; readable = $true } } catch {}
+      try { $null = Bots (Page (Snapshot)); if ($A.background) { Set-Background $true }; return [ordered]@{ relaunched = $true; readable = $true } } catch {}
     }
     [ordered]@{ relaunched = $true; readable = $false }
+  }
+
+  # Background mode: the app keeps running, its window off screen and out of
+  # the taskbar, so chats are read and written without it ever showing.
+  # on false puts the window back where it was and brings it to the front.
+  background = {
+    $on = [bool]$A.on
+    $p = Main-Process
+    $switched = $false
+    if ($p) { try { $switched = (Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine -like "*--disable-renderer-backgrounding*" } catch {} }
+    if ($on -and (-not $p -or -not $switched)) {
+      # Started, or restarted, with the switches a hidden page needs.
+      $path = Exe-Path
+      if (-not $path) { throw (Final -m ("$AppName is not installed for this user.") -c 'not_installed') }
+      Get-Process -Name $AppName -ErrorAction SilentlyContinue | Stop-Process -Force
+      for ($i = 0; $i -lt 40 -and (Get-Process -Name $AppName -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+      Start-Process -FilePath $path -ArgumentList $Switches -WindowStyle Minimized | Out-Null
+      for ($i = 0; $i -lt 80 -and -not (Main-Process); $i++) { Start-Sleep -Milliseconds 250 }
+    }
+    if (-not (Main-Process)) { throw (Final -m ("$AppName is not running.") -c 'not_running') }
+    Set-Background $on
+    $readable = $false
+    for ($i = 0; $i -lt 60 -and -not $readable; $i++) { try { $null = Bots (Page (Snapshot)); $readable = $true } catch { Start-Sleep -Milliseconds 500 } }
+    [ordered]@{ background = $on; readable = $readable }
   }
 
   list_agents = {
@@ -545,18 +665,33 @@ $Actions = @{
     if ($blocked) { throw (Final -m ("$AppName will not send messages from this account: $blocked") -c 'plan') }
     $seen = @{}; foreach ($g in (Groups $doc)) { $seen[$g.label] = $true }
     $box = Prompt-Box $doc
-    Front (Window)
-    $box.el.SetFocus()
-    Start-Sleep -Milliseconds 200
-    $script:committed = $true
-    With-Clipboard $message {
-      [System.Windows.Forms.SendKeys]::SendWait('^a')
-      [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
-      [System.Windows.Forms.SendKeys]::SendWait('^v')
-      Start-Sleep -Milliseconds 400
+    # The message goes into the box and out with its Send button, without the
+    # keyboard or the window coming to the front. Typing it in is the fallback.
+    $typed = $false
+    try {
+      Keep-Focus { $box.el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($message) }
+      $sendBtn = $null
+      for ($i = 0; $i -lt 12 -and -not $sendBtn; $i++) {
+        Start-Sleep -Milliseconds 150
+        $sendBtn = Find (Page (Snapshot)) { param($x) $x.t -eq 'Button' -and $x.n -eq 'Send message' }
+      }
+      if ($sendBtn) { Invoke-Node $sendBtn; $typed = $true }
+    } catch {}
+    if (-not $typed) {
+      $box = Prompt-Box (Page (Snapshot))
+      Front (Window)
+      $box.el.SetFocus()
+      Start-Sleep -Milliseconds 200
+      $script:committed = $true
+      With-Clipboard $message {
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait('{BACKSPACE}')
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        Start-Sleep -Milliseconds 400
+      }
+      if ([GrokWin]::GetForegroundWindow() -ne (Window).MainWindowHandle) { throw (Final -m ("$AppName lost focus before the message was sent. Check its message box before sending again.") -c 'not_front') }
+      [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     }
-    if ([GrokWin]::GetForegroundWindow() -ne (Window).MainWindowHandle) { throw (Final -m ("$AppName lost focus before the message was sent. Check its message box before sending again.") -c 'not_front') }
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
     for ($i = 0; $i -lt 24; $i++) {
       Start-Sleep -Milliseconds 250
       try { $gs = Groups (Page (Snapshot)) } catch { continue }
@@ -602,10 +737,28 @@ function Out-Json($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress 
 $fn = $Actions[$Action]
 if (-not $fn) { Out-Json @{ ok = $false; error = "Unknown action $Action"; code = 'bad_action' }; exit 0 }
 $err = $null
+# Whatever window had the keyboard when the action started gets it back at the
+# end, unless the action is the one that shows the app (background off).
+$startFg = [GrokWin]::GetForegroundWindow()
+function Give-Back {
+  if ($Action -eq 'background' -and -not $A.on) { return }
+  if ($Action -eq 'status' -or $Action -eq 'list_agents') { return }
+  try {
+    $h = (Main-Process).MainWindowHandle
+    for ($i = 0; $i -lt 6; $i++) {
+      Start-Sleep -Milliseconds 120
+      if (-not $h -or $startFg -eq [IntPtr]::Zero -or $startFg -eq $h -or [GrokWin]::GetForegroundWindow() -ne $h) { continue }
+      [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+      [GrokWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+      [void][GrokWin]::SetForegroundWindow($startFg)
+    }
+  } catch {}
+}
 # The tree can be briefly empty while the app re-renders, so lookups get a few tries.
 for ($try = 0; $try -lt 4; $try++) {
   try {
     $res = & $fn
+    Give-Back
     Out-Json ([ordered]@{ ok = $true; result = $res })
     exit 0
   } catch {
@@ -614,5 +767,6 @@ for ($try = 0; $try -lt 4; $try++) {
     Start-Sleep -Milliseconds 700
   }
 }
+Give-Back
 $code = if ($err.Data['final']) { $err.Data['final'] } else { 'error' }
 Out-Json ([ordered]@{ ok = $false; error = [string]$err.Message; code = $code })
