@@ -87,6 +87,9 @@ function Final([string]$m, [string]$c) { $e = New-Object System.Exception $m; $e
 $script:committed = $false
 # The window that last had the keyboard while the app was not in front.
 $script:lastFg = $null
+# When the last action that clicked or typed in the app ended: a focus grab
+# soon after it is the app's doing, later ones are the person's.
+$script:lastActionAt = [DateTime]::MinValue
 
 $MsgRe = '^(.+) (\d{1,2}:\d{2}:\d{2}(?:\s?[AP]M)?)$'
 $TimeRe = '^\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?$'
@@ -602,6 +605,29 @@ $Actions = @{
     [ordered]@{ relaunched = $true; readable = $false }
   }
 
+  # Background mode, kept up while the person uses their computer: when they
+  # bring the app up themselves (start it again, its tray icon, Alt+Tab) its
+  # window comes back where it was; when they close or minimize it, it goes
+  # back off screen, still running for Sundial. Run every second or two.
+  tend = {
+    $p = Main-Process
+    if (-not $p) { return [ordered]@{ state = 'closed' } }
+    $h = $p.MainWindowHandle
+    $fg = [GrokWin]::GetForegroundWindow()
+    $quiet = ([DateTime]::Now - $script:lastActionAt).TotalSeconds -gt 6
+    if (Is-Background $h) {
+      if ($fg -eq $h -and $quiet) { Set-Background $false; return [ordered]@{ state = 'shown' } }
+      return [ordered]@{ state = 'background' }
+    }
+    if (-not [GrokWin]::IsWindowVisible($h) -or [GrokWin]::IsIconic($h)) {
+      if ([GrokWin]::IsIconic($h)) { [void][GrokWin]::ShowWindow($h, 4) } # restored first, so its real place is kept
+      Set-Background $true
+      if ($script:lastFg) { [void][GrokWin]::SetForegroundWindow($script:lastFg) }
+      return [ordered]@{ state = 'background' }
+    }
+    [ordered]@{ state = 'shown' }
+  }
+
   # Background mode: the app keeps running, its window off screen and out of
   # the taskbar, so chats are read and written without it ever showing.
   # on false puts the window back where it was and brings it to the front.
@@ -780,7 +806,7 @@ function Run-Action([string]$Action, $Args1) {
   # after an earlier action), the window that had it last gets it back now.
   try {
     $mp = Main-Process
-    if ($mp -and $startFg -eq $mp.MainWindowHandle -and $script:lastFg -and (Is-Background $mp.MainWindowHandle)) {
+    if ($mp -and $startFg -eq $mp.MainWindowHandle -and $script:lastFg -and (Is-Background $mp.MainWindowHandle) -and ([DateTime]::Now - $script:lastActionAt).TotalSeconds -lt 6) {
       [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
       [GrokWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
       [void][GrokWin]::SetForegroundWindow($script:lastFg)
@@ -809,6 +835,7 @@ function Run-Action([string]$Action, $Args1) {
     try {
       $res = & $fn
       & $giveBack
+      if ($Action -ne 'tend' -and $Action -ne 'status' -and $Action -ne 'list_agents') { $script:lastActionAt = [DateTime]::Now }
       return [ordered]@{ ok = $true; result = $res }
     } catch {
       $err = $_.Exception
