@@ -49,7 +49,11 @@ function fakeApp() {
       { sender: 'Luna · Chief of Staff', time: '11:48:14 AM', text: "It's partly true. The repo is real: ", link: ['Agent-Reach', 'https://github.com/Panniantong/Agent-Reach'], post: true },
     ],
     'Reach · X Chief': [{ sender: 'Reach · X Chief', time: '9:00:00 AM', text: 'Draft:' }],
-    'Random Tasks': [{ sender: 'Random Tasks', time: '9:25:27 AM', text: 'OK', choices: ['Alpha plan', 'Beta plan'] }],
+    'Random Tasks': [
+      { relay: 'Icon swap task', time: '9:20:00 AM' },
+      { sender: 'Random Tasks', time: '9:21:00 AM', text: 'The icon swap is ready for review in ', chip: ['PR #2 (GitHub)', '. It changes two files.'] },
+      { sender: 'Random Tasks', time: '9:25:27 AM', text: 'OK', choices: ['Alpha plan', 'Beta plan'] },
+    ],
   };
   const state = { current: 'Luna · Chief of Staff', draft: '', presses: [], clock: 0 };
 
@@ -61,7 +65,9 @@ function fakeApp() {
   const item = (name, preview) => group({ roleDescription: 'list item' }, [botButton(name, preview)]);
 
   const article = m => {
+    if (m.relay) return group({ roleDescription: 'article', description: `Message from ${m.relay} ${m.time}` }, [group({}, [text('Message from'), el('AXButton', { name: `Open exchange with ${m.relay}`, roleDescription: 'button' })]), el('AXStaticText', { value: m.time.replace(/:\d\d /, ' '), roleDescription: 'time' })]);
     const content = [text(m.text)];
+    if (m.chip) content.push(el('AXButton', { name: m.chip[0], roleDescription: 'button' }), text(m.chip[1]));
     if (m.link) content.push(el('AXLink', { name: m.link[0], roleDescription: 'link', attrs: { AXURL: m.link[1] } }, [text(m.link[0])]));
     const inner = group({ roleDescription: 'article', description: `${m.sender} ${m.text.slice(0, 30)}` }, [group({}, [text(m.sender)]), group({}, [group({}, content)])]);
     const kids = [inner];
@@ -225,6 +231,17 @@ test('sends through the message box and its Send button, without typing, and fin
   assert.equal(a.result.found, true);
   assert.equal(a.result.messages[0].text, 'Echo: hello there');
   assert.notEqual(a.result.marker, s.result.marker);
+});
+
+test('keeps a chip in its line of text, and reads a message from another exchange as a notice', () => {
+  const { call } = load(fakeApp());
+  const r = call('read', { agent: 'Random Tasks', count: 5 });
+  assert.equal(r.ok, true, r.error);
+  const [relay, chip, question] = r.result.messages;
+  assert.deepEqual(relay, { sender: 'Icon swap task', time: '9:20:00 AM', text: '', kind: 'relay' });
+  assert.equal(chip.text, 'The icon swap is ready for review in **PR #2**. It changes two files.');
+  assert.equal(chip.choices, undefined);
+  assert.deepEqual(question.choices, ['Alpha plan', 'Beta plan']);
 });
 
 test('answers a question by letter', () => {

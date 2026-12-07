@@ -410,11 +410,23 @@ function Groups($doc) {
 # together, as the app shows them.
 $InlineTypes = @('Text', 'Hyperlink')
 $BulletRe = '^\s*(\d+[.)]|[\u2022\u25e6\u25aa\u2023\u2043\-])\s*$'
-function Is-Inline($x) { return ($InlineTypes -contains $x.t) -and $x.lt -ne 'heading' -and $x.lt -ne 'time' }
+# A chip in a line of text (a pull request, a file): a button among the
+# paragraph's words, drawn in place as its label. Its name may end with the
+# site it is on in brackets, which the app shows as an icon.
+# A row of answer buttons (a question's choices) has more buttons than words.
+function Is-Chip($x) {
+  if (-not ($x.t -eq 'Button' -and $x.n -and $x.up)) { return $false }
+  $words = @($x.up.k | Where-Object { $_.t -eq 'Text' -and $_.lt -ne 'time' -and ($_.n -or $_.k.Count) }).Count
+  $buttons = @($x.up.k | Where-Object { $_.t -eq 'Button' -and $_.n }).Count
+  return $words -gt 0 -and $buttons -le $words
+}
+function Chip-Label([string]$s) { return ($s -replace '\s\([A-Z][\w .]{0,20}\)$', '').Trim() }
+function Is-Inline($x) { return (($InlineTypes -contains $x.t) -or (Is-Chip $x)) -and $x.lt -ne 'heading' -and $x.lt -ne 'time' }
 function Skip-Node($x) { return $x.t -eq 'Image' -or $x.lt -eq 'time' -or ($x.t -eq 'Button' -and $x.n -match '^(Copy|More actions|Message actions|Open post)') }
 
 function Inline($x) {
   if (Skip-Node $x) { return '' }
+  if (Is-Chip $x) { return '**' + (Chip-Label $x.n) + '**' }
   if ($x.t -eq 'Hyperlink') {
     $label = (($x.k | ForEach-Object { Inline $_ }) -join '').Trim()
     if (-not $label) { $label = $x.n }
@@ -518,6 +530,12 @@ function Card-Of($region) {
 }
 
 function Parse-Group($g) {
+  # A line the app puts in the chat for a message from another exchange
+  # ("Message from" and a button that opens it): a notice, not a reply.
+  $open = Find $g.node { param($x) $x.t -eq 'Button' -and $x.n -like 'Open exchange with *' }
+  if ($open -and (Find $g.node { param($x) $x.t -eq 'Text' -and $x.n -eq 'Message from' }) -and -not (Find $g.node { param($x) $x -ne $g.node -and $x.lt -eq 'article' })) {
+    return [pscustomobject][ordered]@{ sender = ($open.n -replace '^Open exchange with ', ''); time = $g.time; text = ''; kind = 'relay' }
+  }
   # The message's own content: inside the inner article named "<sender> <text>"
   # (or the group itself on older builds), without the sender's name line.
   $inner = Find $g.node { param($x) $x -ne $g.node -and $x.lt -eq 'article' }
@@ -553,7 +571,7 @@ function Parse-Group($g) {
   foreach ($b in (FindAll $g.node { param($x) $x.t -eq 'Button' -and $x.n })) {
     $inCard = $false
     for ($u = $b.up; $u -and $u -ne $g.node; $u = $u.up) { if ($u.lt -eq 'region' -or $u.t -eq 'Hyperlink') { $inCard = $true; break } }
-    if ($inCard -or $b.n -eq 'Dismiss question' -or $b.n -match '^(Copy|More actions|Open|Message actions|Replied to|Share|View )') { continue }
+    if ($inCard -or (Is-Chip $b) -or $b.n -eq 'Dismiss question' -or $b.n -match '^(Copy|More actions|Open|Message actions|Replied to|Share|View )') { continue }
     [void]$choices.Add($b.n)
   }
   $m = [ordered]@{ sender = $g.sender; time = $g.time; text = $text }

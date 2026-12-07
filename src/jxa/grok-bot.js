@@ -355,7 +355,18 @@ function groups(doc) {
 
 // ---- Messages as Markdown ----
 
-const isInline = x => (x.t === 'Text' || x.t === 'Hyperlink') && x.lt !== 'heading' && x.lt !== 'time';
+// A chip in a line of text (a pull request, a file): a button among the
+// paragraph's words, drawn in place as its label. Its name may end with the
+// site it is on in brackets, which the app shows as an icon.
+// A row of answer buttons (a question's choices) has more buttons than words.
+const isChip = x => {
+  if (!(x.t === 'Button' && x.n && x.up)) return false;
+  const words = x.up.k.filter(k => k.t === 'Text' && k.lt !== 'time' && (k.n || k.k.length)).length;
+  const buttons = x.up.k.filter(k => k.t === 'Button' && k.n).length;
+  return words > 0 && buttons <= words;
+};
+const chipLabel = s => s.replace(/\s\([A-Z][\w .]{0,20}\)$/, '').trim();
+const isInline = x => (x.t === 'Text' || x.t === 'Hyperlink' || isChip(x)) && x.lt !== 'heading' && x.lt !== 'time';
 const skipNode = x => x.t === 'Image' || x.lt === 'time' || (x.t === 'Button' && /^(Copy|More actions|Message actions|Open post)/.test(x.n));
 
 function linkOf(x) {
@@ -365,6 +376,7 @@ function linkOf(x) {
 
 function inline(x) {
   if (skipNode(x)) return '';
+  if (isChip(x)) return `**${chipLabel(x.n)}**`;
   if (x.t === 'Hyperlink') {
     let label = x.k.map(inline).join('').trim() || x.n;
     const url = linkOf(x);
@@ -446,6 +458,12 @@ function cardOf(region) {
 }
 
 function parseGroup(g) {
+  // A line the app puts in the chat for a message from another exchange
+  // ("Message from" and a button that opens it): a notice, not a reply.
+  const open = find(g.node, x => x.t === 'Button' && x.n.startsWith('Open exchange with '));
+  if (open && find(g.node, x => x.t === 'Text' && x.n === 'Message from') && !find(g.node, x => x !== g.node && x.lt === 'article')) {
+    return { sender: open.n.replace(/^Open exchange with /, ''), time: g.time, text: '', kind: 'relay' };
+  }
   const inner = find(g.node, x => x !== g.node && x.lt === 'article');
   const root = inner || g.node;
   const parts = root.k.filter(p => !(p.k.length === 1 && p.k[0].t === 'Text' && p.k[0].n === g.sender) && !(p.t === 'Text' && (p.n === g.sender || TIME_RE.test(p.n))));
@@ -467,7 +485,7 @@ function parseGroup(g) {
   for (const b of findAll(g.node, x => x.t === 'Button' && x.n)) {
     let inCard = false;
     for (let u = b.up; u && u !== g.node; u = u.up) if (u.lt === 'region' || u.t === 'Hyperlink') { inCard = true; break; }
-    if (inCard || b.n === 'Dismiss question' || /^(Copy|More actions|Open|Message actions|Replied to|Share|View )/.test(b.n)) continue;
+    if (inCard || isChip(b) || b.n === 'Dismiss question' || /^(Copy|More actions|Open|Message actions|Replied to|Share|View )/.test(b.n)) continue;
     choices.push(b.n);
   }
   const m = { sender: g.sender, time: g.time, text };
