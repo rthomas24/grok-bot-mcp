@@ -122,9 +122,28 @@ function waitArgs(args) {
 
 export const tools = [
   {
+    name: 'app_status',
+    title: 'Check the Grok Bot app',
+    description: 'Say whether the Grok Bot desktop app is installed, running and readable on this computer. On Windows, "readable": false means the app has to be restarted with its accessibility switch (see restart_app).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { title: 'Check the Grok Bot app', readOnlyHint: true, openWorldHint: false },
+    handler: () => serial(() => grok('status')),
+  },
+  {
+    name: 'restart_app',
+    title: 'Restart Grok Bot so it can be read (Windows)',
+    description: 'Windows only. Close the Grok Bot desktop app and start it again with the accessibility switch Chromium reads, which Windows needs before it can read the chats. The Bots keep running in the cloud; only the window closes and reopens. Ask the user first.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { title: 'Restart Grok Bot so it can be read', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    handler: () => {
+      if (process.platform !== 'win32') throw new Error('restart_app is for Windows: on macOS the app is readable without a restart.');
+      return serial(() => grok('relaunch'));
+    },
+  },
+  {
     name: 'list_agents',
     title: 'List Grok Bot agents',
-    description: 'List the agents (Bots) in the Grok Bot desktop app sidebar, and which chat is open. Call this first to check that the app is reachable.',
+    description: 'List the agents (Bots) in the Grok Bot desktop app sidebar, and which chat is open. On Windows each Bot also comes with its folder and the start of its latest message, and notices are what the app shows over the chat (for example a plan that cannot send). Call this first to check that the app is reachable.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'List Grok Bot agents', readOnlyHint: true, openWorldHint: false },
     handler: () => serial(() => grok('list_agents')),

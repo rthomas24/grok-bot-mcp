@@ -4,7 +4,7 @@ Guidance for AI coding agents working **on this repository**. To install Grok Bo
 
 ## What this is
 
-An MCP server (Node.js, ESM, zero runtime dependencies) that drives the Grok Bot desktop app on macOS through JXA and the Accessibility API. It ships as an npm-style package (`src/index.js` is the bin), a Claude Code plugin (`.claude-plugin/`) and an Agent Skill (`skills/grok-bot/`).
+An MCP server (Node.js, ESM, zero runtime dependencies) that drives the Grok Bot desktop app on macOS through JXA and the Accessibility API (`src/jxa/grok-bot.js`), and on Windows through UI Automation from Windows PowerShell (`src/win/grok-bot.ps1`, same actions and JSON shapes, arguments on stdin). It ships as an npm-style package (`src/index.js` is the bin), a Claude Code plugin (`.claude-plugin/`) and an Agent Skill (`skills/grok-bot/`).
 
 ## Commands
 

@@ -1,9 +1,10 @@
 name: CI
 
+# Runs on release tags and when started by hand, to keep Actions minutes low.
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read

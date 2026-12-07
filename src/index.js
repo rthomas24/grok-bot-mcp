@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Grok Bot MCP: let Claude Code, Codex, Cursor or any MCP client drive the Grok Bot desktop app on macOS.
+// Grok Bot MCP: let Claude Code, Codex, Cursor or any MCP client drive the Grok Bot desktop app on macOS and Windows.
 import { readFileSync } from 'node:fs';
 import { startServer } from './server.js';
 import { tools } from './tools.js';
@@ -7,19 +7,19 @@ import { doctor } from './doctor.js';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
-const instructions = `Controls the Grok Bot desktop app on the user's Mac; the user watches it happen on screen.
-- Call list_agents first to check that the app is reachable.
+const instructions = `Controls the Grok Bot desktop app on the user's computer (macOS or Windows); the user watches it happen on screen.
+- Call list_agents first to check that the app is reachable. On Windows, if it says the window cannot be read yet, ask the user before calling restart_app.
 - Before messaging an agent, read its recent messages so you know where the conversation stands.
 - Call these tools one at a time, never in parallel: they all share one app window.
 - After a reply, summarize it for the user. If the agent asked a multiple-choice question, show the options and recommend one or ask the user which to pick.
 - Ask the user before sending anything (or picking a choice) that commits them to something: emails, applications, payments, account changes, or anything the agent would do outside the app.`;
 
 const HELP = `grok-bot-mcp ${version}
-MCP server that lets AI agents drive the Grok Bot desktop app on macOS.
+MCP server that lets AI agents drive the Grok Bot desktop app on macOS and Windows.
 
 Usage:
   grok-bot-mcp            Start the MCP server on stdio (your MCP client runs this)
-  grok-bot-mcp doctor     Check macOS permissions and that Grok Bot is reachable
+  grok-bot-mcp doctor     Check permissions and that Grok Bot is reachable
   grok-bot-mcp --version  Print the version
   grok-bot-mcp --help     Show this help
 

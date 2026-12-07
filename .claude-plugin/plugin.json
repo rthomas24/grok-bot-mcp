@@ -1,8 +1,8 @@
 {
   "name": "grok-bot",
   "displayName": "Grok Bot",
-  "version": "1.0.0",
-  "description": "Drive the Grok Bot desktop app on your Mac from Claude Code: list your Bots, read their chats, send them messages and answer their questions while you watch.",
+  "version": "1.1.0",
+  "description": "Drive the Grok Bot desktop app on your Mac or Windows PC from Claude Code: list your Bots, read their chats, send them messages and answer their questions while you watch.",
   "author": {
     "name": "Ryan Thomas",
     "url": "https://github.com/rthomas24"

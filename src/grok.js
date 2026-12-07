@@ -1,8 +1,11 @@
-// Runs the JXA automation script (src/jxa/grok-bot.js) through osascript.
+// Runs the automation script for this platform: on macOS the JXA script (src/jxa/grok-bot.js)
+// through osascript, on Windows the UI Automation script (src/win/grok-bot.ps1) through
+// Windows PowerShell.
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = fileURLToPath(new URL('./jxa/grok-bot.js', import.meta.url));
+const WIN_SCRIPT = fileURLToPath(new URL('./win/grok-bot.ps1', import.meta.url));
 const OSASCRIPT = process.env.GROK_BOT_OSASCRIPT || 'osascript';
 
 export const settings = {
@@ -10,14 +13,18 @@ export const settings = {
   bundleId: process.env.GROK_BOT_BUNDLE_ID || 'com.anysphere.sand',
 };
 
-function exec(cmd, args) {
+function exec(cmd, args, input) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: 120_000, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const child = execFile(cmd, args, { timeout: 120_000, maxBuffer: 20 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       if (err) reject(new Error((stderr || '').trim() || err.message));
       else resolve(stdout);
     });
+    if (input !== undefined) child.stdin.end(input);
   });
 }
+
+// Windows: the script reads its arguments as JSON on stdin.
+const windows = process.platform === 'win32' && !process.env.GROK_BOT_OSASCRIPT;
 
 // Turn macOS permission errors into steps the user can follow.
 export function explain(message) {
@@ -35,13 +42,17 @@ export function explain(message) {
 }
 
 export async function grok(action, args = {}) {
-  if (process.platform !== 'darwin' && !process.env.GROK_BOT_OSASCRIPT) {
-    throw new Error('Grok Bot MCP runs on macOS only: it drives the Grok Bot app through the macOS Accessibility API.');
+  if (process.platform !== 'darwin' && !windows && !process.env.GROK_BOT_OSASCRIPT) {
+    throw new Error('Grok Bot MCP runs on macOS and Windows: it drives the Grok Bot app through the system accessibility API.');
   }
   const payload = JSON.stringify({ ...args, appName: settings.appName, bundleId: settings.bundleId });
   let stdout;
   try {
-    stdout = await exec(OSASCRIPT, ['-l', 'JavaScript', SCRIPT, action, payload]);
+    stdout = windows
+      ? await exec(process.env.GROK_BOT_POWERSHELL || 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WIN_SCRIPT, action], payload)
+      : /\.m?js$/.test(OSASCRIPT) // a script standing in for osascript (the tests' fake) runs on Node
+        ? await exec(process.execPath, [OSASCRIPT, '-l', 'JavaScript', SCRIPT, action, payload])
+        : await exec(OSASCRIPT, ['-l', 'JavaScript', SCRIPT, action, payload]);
   } catch (err) {
     throw new Error(explain(err.message));
   }
@@ -52,7 +63,11 @@ export async function grok(action, args = {}) {
   } catch {
     throw new Error(`Unexpected output from osascript: ${line.slice(0, 300)}`);
   }
-  if (!res.ok) throw new Error(explain(res.error));
+  if (!res.ok) {
+    const err = new Error(explain(res.error));
+    if (res.code) err.code = res.code;
+    throw err;
+  }
   return res.result;
 }
 

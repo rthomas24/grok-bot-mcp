@@ -4,7 +4,7 @@
 
 # Grok Bot MCP
 
-### Let Claude Code, Codex, Cursor — or any MCP client — drive the Grok Bot desktop app on your Mac.
+### Let Claude Code, Codex, Cursor — or any MCP client — drive the Grok Bot desktop app on your Mac or Windows PC.
 
 List your Bots, read their chats, send them messages and answer their questions without leaving your coding agent.<br>
 Every click happens live in the real app, right in front of you.
@@ -15,6 +15,7 @@ Every click happens live in the real app, right in front of you.
 [![Codex](https://img.shields.io/badge/Codex-ready-10A37F)](#codex)
 [![Agent Skill](https://img.shields.io/badge/Agent-Skill-F59E0B)](skills/grok-bot/SKILL.md)
 [![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)](#install-in-one-line)
+[![Windows](https://img.shields.io/badge/Windows-0078D4?logo=windows&logoColor=white)](#first-run-on-windows)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -37,7 +38,7 @@ No API keys. No cloud relay. No dependencies. It drives the app you already use.
 
 ## Install in one line
 
-**You need:** a Mac · [Node.js 18+](https://nodejs.org) · the [Grok Bot desktop app](https://docs.x.ai/grok-bot/get-started), open and signed in.
+**You need:** a Mac or a Windows 10/11 PC · [Node.js 18+](https://nodejs.org) · the [Grok Bot desktop app](https://docs.x.ai/grok-bot/get-started), open and signed in.
 
 ### Claude Code
 
@@ -129,6 +130,21 @@ When everything is green you're set:
 All good! Ask your agent: "List my Grok Bot agents".
 ```
 
+## First run on Windows
+
+On Windows the server reads the app through UI Automation, the same way Narrator does, using the Windows PowerShell that comes with Windows. Nothing to install and no permission prompts. One catch: Grok Bot, like every Chromium app, shows its chats to UI Automation only when it was started with `--force-renderer-accessibility`.
+
+1. **Run the doctor:**
+   ```powershell
+   npx -y github:rthomas24/grok-bot-mcp doctor
+   ```
+2. If it says Windows cannot read the window yet, let your agent call `restart_app` (it closes Grok Bot and opens it again with the switch; your Bots keep running in the cloud), or start Grok Bot yourself with:
+   ```powershell
+   & "$env:LOCALAPPDATA\Programs\Grok Bot\Grok Bot.exe" --force-renderer-accessibility
+   ```
+
+Sending a message brings the Grok Bot window to the front for a moment, pastes the message and presses Enter, then puts back the text that was on your clipboard.
+
 ## Try it
 
 Talk to your agent like you'd talk to a teammate who can see your Grok Bot window:
@@ -147,6 +163,8 @@ Talk to your agent like you'd talk to a teammate who can see your Grok Bot windo
 | `read_messages` | Reads a chat's recent messages, including a multiple-choice question the Bot is waiting on. | `agent`, `count` (1–50, default 10) |
 | `send_message` | Opens the chat, types your message, presses Enter and waits for the reply. | `agent`, `message`, `wait_for_reply` (default true), `timeout_seconds` (default 180, max 900), `quiet_seconds` (default 12) |
 | `answer_choice` | Clicks an option on a multiple-choice question, by letter or by text. | `choice` (`"A"` or the start of the option text), `agent`, plus the same wait options |
+| `app_status` | Says whether Grok Bot is installed, running and readable. | none |
+| `restart_app` | Windows: restarts Grok Bot with its accessibility switch so the chats can be read. | none |
 
 Agent names are case-insensitive, and a unique prefix works (`"res"` → `Researcher`). A reply looks like this:
 
@@ -171,7 +189,7 @@ Agent names are case-insensitive, and a unique prefix works (`"res"` → `Resear
 ```mermaid
 flowchart LR
     A["Claude Code · Codex · Cursor<br/>(any MCP client)"] <-->|"MCP over stdio"| B["grok-bot-mcp<br/>Node.js, zero dependencies"]
-    B <-->|"osascript (JXA)"| C["macOS Accessibility API"]
+    B <-->|"osascript (JXA) · PowerShell"| C["macOS Accessibility API · Windows UI Automation"]
     C <-->|"reads · clicks · keystrokes"| D["Grok Bot desktop app"]
 ```
 

@@ -78,7 +78,7 @@ test('initialize negotiates the protocol version and describes the server', asyn
 test('tools/list returns the four tools with schemas and annotations', async () => {
   const s = startServer();
   const { result } = await s.request('tools/list', {});
-  assert.deepEqual(result.tools.map(t => t.name), ['list_agents', 'read_messages', 'send_message', 'answer_choice']);
+  assert.deepEqual(result.tools.map(t => t.name), ['app_status', 'restart_app', 'list_agents', 'read_messages', 'send_message', 'answer_choice']);
   for (const t of result.tools) {
     assert.equal(t.inputSchema.type, 'object');
     assert.equal(typeof t.description, 'string');
