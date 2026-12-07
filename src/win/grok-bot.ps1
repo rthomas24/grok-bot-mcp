@@ -97,7 +97,7 @@ function Snapshot {
   $cr = New-Object System.Windows.Automation.CacheRequest
   $cr.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition
   $cr.TreeScope = [System.Windows.Automation.TreeScope]::Subtree
-  foreach ($prop in @($AE::NameProperty, $AE::ControlTypeProperty, $AE::AutomationIdProperty, $AE::LocalizedControlTypeProperty, $AE::HelpTextProperty)) { $cr.Add($prop) }
+  foreach ($prop in @($AE::NameProperty, $AE::ControlTypeProperty, $AE::AutomationIdProperty, $AE::LocalizedControlTypeProperty, $AE::HelpTextProperty, [System.Windows.Automation.ValuePattern]::ValueProperty)) { $cr.Add($prop) }
   $cr.Push()
   try { $snap = $doc.GetUpdatedCache($cr) } finally { $cr.Pop() }
   return (To-Node $snap $null)
@@ -105,7 +105,9 @@ function Snapshot {
 
 function To-Node($el, $up) {
   $c = $el.Cached
-  $n = [pscustomobject]@{ t = $c.ControlType.ProgrammaticName -replace '^ControlType\.', ''; n = [string]$c.Name; id = [string]$c.AutomationId; lt = [string]$c.LocalizedControlType; h = [string]$c.HelpText; el = $el; k = New-Object System.Collections.ArrayList; up = $up }
+  $v = ''
+  try { $v = [string]$el.GetCachedPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty, $true) } catch {}
+  $n = [pscustomobject]@{ t = $c.ControlType.ProgrammaticName -replace '^ControlType\.', ''; n = [string]$c.Name; id = [string]$c.AutomationId; lt = [string]$c.LocalizedControlType; h = [string]$c.HelpText; v = $v; el = $el; k = New-Object System.Collections.ArrayList; up = $up }
   foreach ($kid in $el.CachedChildren) { [void]$n.k.Add((To-Node $kid $n)) }
   return $n
 }
@@ -159,15 +161,24 @@ function Bots($doc) {
   $folder = ''
   foreach ($b in (FindAll $side { param($x) $x.t -eq 'Button' -and $x.n })) {
     if ($NotBots -contains $b.n) { continue }
+    if ($b.lt -eq 'sortable') { $folder = $b.n; continue } # a folder's header
     $inItem = $b.up -and $b.up.t -eq 'ListItem'
     $pinned = $b.up -and $b.up.n -eq 'Pinned Bots'
     if (-not $inItem -and -not $pinned) {
       $sib = $b.up.k | Where-Object { $_ -ne $b -and (Find $_ { param($x) $x.t -eq 'List' }) } | Select-Object -First 1
       if ($sib) { $folder = $b.n; continue }
     }
+    # The name is the button's first text; the rest of its label is what the
+    # app says about the Bot ("Main Bot, Working", "Unread activity").
     $texts = @(Text-Of $b)
+    $name = if ($texts.Count) { $texts[0] } else { $b.n }
     $preview = if ($texts.Count -gt 1) { $texts[1] } else { '' }
-    [void]$out.Add([pscustomobject]@{ name = $b.n; folder = $(if ($pinned) { '' } else { $folder }); pinned = $pinned; preview = $preview; node = $b })
+    $status = ''
+    if ($b.n.Length -gt $name.Length -and $b.n.StartsWith($name)) { $status = $b.n.Substring($name.Length).Trim(' ', ',') }
+    $tags = @($status -split ',\s*' | Where-Object { $_ })
+    $main = ($tags -contains 'Main Bot') -or [bool](Find $b { param($x) $x.t -eq 'Image' -and $x.n -eq 'Main Bot' })
+    [void]$out.Add([pscustomobject]@{ name = $name; folder = $(if ($pinned) { '' } else { $folder }); pinned = $pinned; preview = $preview; main = $main
+      working = ($tags -contains 'Working'); unread = [bool]($tags | Where-Object { $_ -like 'Unread*' }); status = (($tags | Where-Object { $_ -ne 'Main Bot' }) -join ', '); node = $b })
   }
   if ($out.Count -eq 0) { throw 'The bot list in the sidebar is empty' }
   return , $out
@@ -179,6 +190,13 @@ function Current($doc) {
   $h = Find $doc { param($x) $x.id -eq 'sand-conversation-heading' -or ($x.lt -eq 'heading' -and $x.n) }
   if ($h) { return $h.n }
   return ''
+}
+
+# Opens prev again after a look at another chat, so the person's own view of
+# the app stays where they left it.
+function Restore($prev, $now) {
+  if (-not $prev -or $prev -eq $now) { return }
+  try { $null = Open-Bot $prev } catch {}
 }
 
 function Bot-Node($doc, [string]$want) {
@@ -235,48 +253,159 @@ function Transcript($doc) {
 
 # The message groups the transcript has rendered, oldest first. Each is a group
 # labelled "<sender> <time>". The app renders only recent messages.
+# The messages the transcript has rendered, oldest first. Each is an article
+# labelled "<sender> <time>" (older builds and test pages: a group). The app
+# renders only recent messages. Cards a message carries (a post, a draft)
+# follow it in a group labelled "Message actions for <sender> message at <time>".
 function Groups($doc) {
   $t = Transcript $doc
-  if (-not $t) { return , (New-Object System.Collections.ArrayList) }
   $out = New-Object System.Collections.ArrayList
-  foreach ($g in (FindAll $t { param($x) $x.t -ne 'Button' -and $x.t -ne 'Text' -and $x.n -match $MsgRe })) {
-    if ($g.n -match $MsgRe) { [void]$out.Add([pscustomobject]@{ node = $g; label = $g.n; sender = $Matches[1]; time = $Matches[2] }) }
+  if (-not $t) { return , $out }
+  $arts = FindAll $t { param($x) $x.lt -eq 'article' -and $x.n -match $MsgRe -and -not ($x.up -and $x.up.lt -eq 'article') }
+  if ($arts.Count -eq 0) { $arts = FindAll $t { param($x) $x.t -ne 'Button' -and $x.t -ne 'Text' -and $x.n -match $MsgRe -and $x.n -notlike 'Message actions*' } }
+  foreach ($g in $arts) {
+    if ($g.n -match $MsgRe) { [void]$out.Add([pscustomobject]@{ node = $g; label = $g.n; sender = $Matches[1]; time = $Matches[2]; cards = New-Object System.Collections.ArrayList }) }
+  }
+  foreach ($x in (FindAll $t { param($x) $x.n -like 'Message actions for * message at *' })) {
+    $at = ($x.n -replace '^.* message at ', '').Trim()
+    for ($i = $out.Count - 1; $i -ge 0; $i--) { if ($out[$i].time -eq $at) { [void]$out[$i].cards.Add($x); break } }
   }
   return , $out
 }
 
-function Parse-Group($g) {
-  $texts = New-Object System.Collections.ArrayList
-  $choices = New-Object System.Collections.ArrayList
-  $skipped = $false
-  foreach ($x in (FindAll $g.node { param($x) $x.t -eq 'Button' -or $x.t -eq 'Text' -or $x.lt -eq 'list marker' })) {
-    if ($x -eq $g.node) { continue }
-    if ($x.t -eq 'Button') {
-      if ($x.n -and $x.n -ne 'Dismiss question') { [void]$choices.Add($x.n) }
-      continue
+# Markdown from the accessibility tree: blocks (paragraph groups, lists,
+# headings) on lines of their own, inline pieces (text, bold, links) run
+# together, as the app shows them.
+$InlineTypes = @('Text', 'Hyperlink')
+$BulletRe = '^\s*(\d+[.)]|[\u2022\u25e6\u25aa\u2023\u2043\-])\s*$'
+function Is-Inline($x) { return ($InlineTypes -contains $x.t) -and $x.lt -ne 'heading' -and $x.lt -ne 'time' }
+function Skip-Node($x) { return $x.t -eq 'Image' -or $x.lt -eq 'time' -or ($x.t -eq 'Button' -and $x.n -match '^(Copy|More actions|Message actions|Open post)') }
+
+function Inline($x) {
+  if (Skip-Node $x) { return '' }
+  if ($x.t -eq 'Hyperlink') {
+    $label = (($x.k | ForEach-Object { Inline $_ }) -join '').Trim()
+    if (-not $label) { $label = $x.n }
+    if ($x.v -match '^https?://') { return "[$label]($($x.v))" }
+    return $label
+  }
+  if ($x.k.Count -gt 0) {
+    $inner = ($x.k | ForEach-Object { Inline $_ }) -join ''
+    switch ($x.lt) {
+      'strong' { if ($inner.Trim()) { return '**' + $inner.Trim() + '**' + $(if ($inner.EndsWith(' ')) { ' ' } else { '' }) } }
+      'emphasis' { if ($inner.Trim()) { return '_' + $inner.Trim() + '_' } }
+      'code' { if ($inner.Trim()) { return '`' + $inner + '`' } }
     }
-    $inButton = $false
-    for ($u = $x.up; $u -and $u -ne $g.node; $u = $u.up) { if ($u.t -eq 'Button') { $inButton = $true; break } }
-    if ($inButton) { continue }
-    # A text whose children are texts too is read through them.
-    if ($x.k | Where-Object { $_.t -eq 'Text' }) { continue }
-    $s = $x.n.Trim()
-    if (-not $s -or $s -match $TimeRe) { continue }
-    if (-not $skipped -and $s -eq $g.sender) { $skipped = $true; continue }
-    [void]$texts.Add($s)
+    return $inner
   }
-  $joined = New-Object System.Collections.ArrayList
-  foreach ($s in $texts) {
-    if ($s -match '^\d+\.$|^[•\-]$') { [void]$joined.Add($s + ' ') }
-    elseif ($joined.Count -and $joined[$joined.Count - 1].EndsWith(' ')) { $joined[$joined.Count - 1] += $s }
-    else { [void]$joined.Add($s) }
+  $s = [string]$x.n
+  if ($s -match $BulletRe) { return '' } # a bullet or number the list already gives
+  if ($x.t -eq 'Button') { return '' }
+  return $s
+}
+
+function Blocks($x, $out) {
+  if (Skip-Node $x) { return }
+  if ($x.lt -eq 'heading') { [void]$out.Add('### ' + (Inline $x).Trim()); return }
+  if ($x.t -eq 'List') {
+    $n = 0
+    $ordered = $false
+    foreach ($li in $x.k) {
+      if ($li.t -ne 'ListItem') { continue }
+      $n++
+      $first = $li.k | Where-Object { $_.t -eq 'Text' } | Select-Object -First 1
+      if ($first -and $first.n -match '^\s*\d+[.)]\s*$') { $ordered = $true }
+      $kids = @($li.k | Where-Object { -not ($_.t -eq 'Text' -and $_.n -match $BulletRe) })
+      $inl = (($kids | Where-Object { Is-Inline $_ } | ForEach-Object { Inline $_ }) -join '').Trim()
+      $marker = if ($ordered) { "$n." } else { '-' }
+      [void]$out.Add("$marker $inl")
+      foreach ($k in ($kids | Where-Object { -not (Is-Inline $_) })) {
+        $sub = New-Object System.Collections.ArrayList
+        Blocks $k $sub
+        foreach ($l in $sub) { [void]$out.Add('    ' + ($l -replace "`n", "`n    ")) }
+      }
+    }
+    [void]$out.Add('')
+    return
   }
-  $m = [ordered]@{ sender = $g.sender; time = $g.time; text = ($joined -join "`n`n") }
+  if (Is-Inline $x) { $t = (Inline $x).Trim(); if ($t) { [void]$out.Add($t); [void]$out.Add('') }; return }
+  # A block: runs of inline children are one paragraph each.
+  $run = ''
+  foreach ($k in $x.k) {
+    if (Is-Inline $k) { $run += (Inline $k); continue }
+    if ($run.Trim()) { [void]$out.Add($run.Trim()); [void]$out.Add('') }
+    $run = ''
+    Blocks $k $out
+  }
+  if ($run.Trim()) { [void]$out.Add($run.Trim()); [void]$out.Add('') }
+}
+
+function Markdown-Of($x) {
+  $lines = New-Object System.Collections.ArrayList
+  Blocks $x $lines
+  $text = ($lines -join "`n") -replace "(`n\s*){3,}", "`n`n"
+  # List items stay together: no blank line between two items.
+  $text = $text -replace "(?m)^((?:-|\d+\.) .*)`n`n(?=(?:-|\d+\.) )", "`$1`n"
+  return $text.Trim()
+}
+
+# A card a message carries, as a quote: its title, then its text.
+function Card-Of($region) {
+  $body = Markdown-Of $region
+  $title = $region.n
+  $lines = @()
+  if ($title) { $lines += "**$title**" }
+  if ($body) { $lines += ($body -split "`n") }
+  return (($lines | ForEach-Object { '> ' + $_ }) -join "`n")
+}
+
+function Parse-Group($g) {
+  # The message's own content: inside the inner article named "<sender> <text>"
+  # (or the group itself on older builds), without the sender's name line.
+  $inner = Find $g.node { param($x) $x -ne $g.node -and $x.lt -eq 'article' }
+  $root = if ($inner) { $inner } else { $g.node }
+  $parts = @($root.k | Where-Object { -not ($_.k.Count -eq 1 -and $_.k[0].t -eq 'Text' -and $_.k[0].n -eq $g.sender) -and -not ($_.t -eq 'Text' -and ($_.n -eq $g.sender -or $_.n -match $TimeRe)) })
+  $body = New-Object System.Collections.ArrayList
+  foreach ($p in $parts) { Blocks $p $body }
+  $text = (($body -join "`n") -replace "(`n\s*){3,}", "`n`n") -replace "(?m)^((?:-|\d+\.) .*)`n`n(?=(?:-|\d+\.) )", "`$1`n"
+  $text = $text.Trim()
+  if (-not $inner) { $text = ($text -split "`n" | Where-Object { $_.Trim() -notmatch $TimeRe -and $_.Trim() -ne $g.sender }) -join "`n"; $text = ($text -replace "(`n\s*){3,}", "`n`n").Trim() }
+  # Cards: regions inside the message, and in the groups that follow it.
+  $cards = @()
+  foreach ($c in @(FindAll $g.node { param($x) $x.lt -eq 'region' }) + @($g.cards | ForEach-Object { FindAll $_ { param($x) $x.lt -eq 'region' } })) { $cards += Card-Of $c }
+  if ($cards.Count) { $text = (@($text) + $cards | Where-Object { $_ }) -join "`n`n" }
+  # A multiple-choice question: option buttons outside any card.
+  $choices = New-Object System.Collections.ArrayList
+  foreach ($b in (FindAll $g.node { param($x) $x.t -eq 'Button' -and $x.n })) {
+    $inCard = $false
+    for ($u = $b.up; $u -and $u -ne $g.node; $u = $u.up) { if ($u.lt -eq 'region' -or $u.t -eq 'Hyperlink') { $inCard = $true; break } }
+    if ($inCard -or $b.n -eq 'Dismiss question' -or $b.n -match '^(Copy|More actions|Open|Message actions|Replied to|Share|View )') { continue }
+    [void]$choices.Add($b.n)
+  }
+  $m = [ordered]@{ sender = $g.sender; time = $g.time; text = $text }
   if ($choices.Count) {
-    $m.question = if ($texts.Count) { $texts[$texts.Count - 1] } else { '' }
+    $lastLine = ($text -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+    $m.question = if ($lastLine) { $lastLine.Trim() } else { '' }
     $m.choices = @($choices)
   }
   return [pscustomobject]$m
+}
+
+# The Bot's details beside its chat, when the app shows them: its computer,
+# routines and voice.
+function Details($doc) {
+  $d = Find $doc { param($x) $x.n -eq 'Conversation details' -and $x.lt -eq 'complementary' }
+  if (-not $d) { return $null }
+  $out = [ordered]@{}
+  $comp = Find $d { param($x) $x.t -eq 'List' -and $x.n -eq 'Computer' }
+  if ($comp) { $t = @(Text-Of $comp); if ($t.Count -gt 1) { $out.computer = $t[1] } elseif ($t.Count) { $out.computer = $t[0] } }
+  $rt = Find $d { param($x) $x.t -eq 'List' -and $x.n -eq 'Routines' }
+  if ($rt) {
+    $out.routines = @($rt.k | Where-Object { $_.t -eq 'ListItem' } | ForEach-Object { $t = @(Text-Of $_); [ordered]@{ name = $(if ($t.Count) { $t[0] } else { '' }); state = $(if ($t.Count -gt 1) { $t[1] } else { '' }) } })
+  }
+  $voice = Find $d { param($x) $x.t -eq 'Button' -and $x.n -eq 'Voice' }
+  if ($voice -and $voice.h) { $out.voice = $voice.h }
+  return [pscustomobject]$out
 }
 
 function Last-Index($groups, [string]$label) {
@@ -321,7 +450,17 @@ $Actions = @{
   status = {
     $path = Exe-Path
     $version = $null
-    if ($path) { $version = (Get-Item $path).VersionInfo.ProductVersion }
+    $icon = $null
+    if ($path) {
+      $version = (Get-Item $path).VersionInfo.ProductVersion
+      try {
+        Add-Type -AssemblyName System.Drawing
+        $ic = [System.Drawing.Icon]::ExtractAssociatedIcon($path)
+        $ms = New-Object System.IO.MemoryStream
+        $ic.ToBitmap().Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+        $icon = 'data:image/png;base64,' + [Convert]::ToBase64String($ms.ToArray())
+      } catch {}
+    }
     $p = Main-Process
     $any = Get-Process -Name $AppName -ErrorAction SilentlyContinue | Select-Object -First 1
     $switched = $false
@@ -330,7 +469,7 @@ $Actions = @{
       try { $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine; $switched = $cmd -like "*$Switch*" } catch {}
       try { $null = Page (Snapshot); $readable = $true } catch {}
     }
-    [ordered]@{ platform = 'windows'; installed = [bool]$path; path = $path; version = $version; running = [bool]$any; window = [bool]$p; pid = $(if ($any) { $any.Id } else { $null }); readable = $readable; accessibilitySwitch = $switched }
+    [ordered]@{ platform = 'windows'; installed = [bool]$path; path = $path; version = $version; running = [bool]$any; window = [bool]$p; pid = $(if ($any) { $any.Id } else { $null }); readable = $readable; accessibilitySwitch = $switched; icon = $icon }
   }
 
   # Closes the app and starts it again with the accessibility switch.
@@ -350,17 +489,26 @@ $Actions = @{
   list_agents = {
     $doc = Page (Snapshot)
     $bots = Bots $doc
-    [ordered]@{ current = (Current $doc); agents = @($bots | ForEach-Object { $_.name }); bots = @($bots | ForEach-Object { [ordered]@{ name = $_.name; folder = $_.folder; pinned = $_.pinned; preview = $_.preview } }); notices = @(Notices $doc) }
+    [ordered]@{ current = (Current $doc); agents = @($bots | ForEach-Object { $_.name }); bots = @($bots | ForEach-Object { [ordered]@{ name = $_.name; folder = $_.folder; pinned = $_.pinned; preview = $_.preview; main = $_.main; working = $_.working; unread = $_.unread; status = $_.status } }); notices = @(Notices $doc) }
   }
 
   read = {
-    if ($A.agent) { $o = Open-Bot ([string]$A.agent); $name = $o.name; $doc = $o.doc }
+    $prev = $null
+    if ($A.agent) { if ($A.restore) { $prev = Current (Page (Snapshot)) }; $o = Open-Bot ([string]$A.agent); $name = $o.name; $doc = $o.doc }
     else { $doc = Page (Snapshot); $name = Current $doc }
     $count = if ($A.count) { [int]$A.count } else { 10 }
     $gs = Groups $doc
     $from = [Math]::Max(0, $gs.Count - $count)
     $msgs = @(); for ($i = $from; $i -lt $gs.Count; $i++) { $msgs += Parse-Group $gs[$i] }
-    [ordered]@{ agent = $name; messages = $msgs; notices = @(Notices $doc) }
+    $res = [ordered]@{ agent = $name; messages = $msgs; notices = @(Notices $doc); details = (Details $doc) }
+    Restore $prev $name
+    $res
+  }
+
+  # Opens a Bot's chat (puts the person's view back after a reply was read).
+  open = {
+    $o = Open-Bot ([string]$A.agent)
+    [ordered]@{ agent = $o.name }
   }
 
   # Messages after the group labelled marker ("<sender> <time>"). Only pass
@@ -376,6 +524,7 @@ $Actions = @{
   send = {
     $message = [string]$A.message
     if (-not $message.Trim()) { throw (Final -m ('The message is empty') -c 'empty') }
+    $prev = Current (Page (Snapshot))
     $o = Open-Bot ([string]$A.agent)
     $doc = $o.doc
     $blocked = @(Notices $doc) | Where-Object { $_ -match 'Upgrade your plan|doesn.t include' } | Select-Object -First 1
@@ -398,13 +547,14 @@ $Actions = @{
       Start-Sleep -Milliseconds 250
       try { $gs = Groups (Page (Snapshot)) } catch { continue }
       for ($k = $gs.Count - 1; $k -ge 0; $k--) {
-        if ($gs[$k].sender -eq 'You' -and -not $seen[$gs[$k].label]) { return [ordered]@{ agent = $o.name; sent = $true; time = $gs[$k].time; marker = $gs[$k].label } }
+        if ($gs[$k].sender -eq 'You' -and -not $seen[$gs[$k].label]) { return [ordered]@{ agent = $o.name; sent = $true; time = $gs[$k].time; marker = $gs[$k].label; previous = $prev } }
       }
     }
     throw (Final -m ("Pressed Enter, but the message did not show up in the chat. Check $AppName before sending it again.") -c 'unconfirmed')
   }
 
   choose = {
+    $prev = Current (Page (Snapshot))
     if ($A.agent) { $o = Open-Bot ([string]$A.agent); $name = $o.name; $doc = $o.doc } else { $doc = Page (Snapshot); $name = Current $doc }
     $t = Transcript $doc
     if (-not $t) { throw 'No conversation is visible' }
@@ -429,7 +579,7 @@ $Actions = @{
     $marker = if ($gs.Count) { $gs[$gs.Count - 1].label } else { $null }
     Invoke-Node $btn
     Start-Sleep -Milliseconds 500
-    [ordered]@{ agent = $name; chose = $btn.n; marker = $marker }
+    [ordered]@{ agent = $name; chose = $btn.n; marker = $marker; previous = $prev }
   }
 }
 
