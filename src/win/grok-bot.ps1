@@ -284,6 +284,21 @@ function Bot-Node($doc, [string]$want) {
 # brings the window to the front); off screen it changes nothing the person
 # sees. The node must be in the window's view (it is scrolled there first);
 # otherwise the accessibility click is the fallback.
+# Whether the element at a point of the screen is el (or inside it): a click
+# by position goes only where the element it means is, never to whatever
+# took its place (once that was the voice chat button).
+function Is-At($el, $point) {
+  try {
+    $hit = $AE::FromPoint($point)
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    for ($i = 0; $i -lt 8 -and $hit; $i++) {
+      if ([System.Windows.Automation.Automation]::Compare($hit, $el)) { return $true }
+      $hit = $walker.GetParent($hit)
+    }
+  } catch {}
+  return $false
+}
+
 function Click-Node($node) {
   $h = (Window).MainWindowHandle
   for ($try = 0; $try -lt 2; $try++) {
@@ -293,8 +308,9 @@ function Click-Node($node) {
     if (-not $r.IsEmpty -and $r.Width -gt 0) {
       $pt = New-Object GrokWin+PT
       $pt.X = [int]($r.X + [Math]::Min($r.Width / 2, 40)); $pt.Y = [int]($r.Y + $r.Height / 2)
+      $screen = New-Object System.Windows.Point ($pt.X, $pt.Y)
       [void][GrokWin]::ScreenToClient($h, [ref]$pt)
-      if ($pt.X -ge 0 -and $pt.Y -ge 0 -and $pt.X -lt $cr.Right -and $pt.Y -lt $cr.Bottom) {
+      if ($pt.X -ge 0 -and $pt.Y -ge 0 -and $pt.X -lt $cr.Right -and $pt.Y -lt $cr.Bottom -and (Is-At $node.el $screen)) {
         $l = [IntPtr](($pt.Y -shl 16) -bor ($pt.X -band 0xffff))
         [void][GrokWin]::PostMessage($h, 0x0200, [IntPtr]0, $l) # move
         Start-Sleep -Milliseconds 20
@@ -843,6 +859,34 @@ $Actions = @{
     $out
   }
 
+  # A voice chat with a Bot, started or ended only when asked: on starts one
+  # with the Bot (Start voice chat; the app uses this computer's microphone
+  # and speakers), off ends the one in progress. Each click goes only where
+  # its button is.
+  voice = {
+    $endRe = '^(End call|Hang up|End voice chat|Leave voice chat)$'
+    if ($A.on) {
+      $o = Open-Bot ([string]$A.agent)
+      if (Find $o.doc { param($x) $x.t -eq 'Button' -and $x.n -match $endRe }) { return [ordered]@{ agent = $o.name; voice = $true } }
+      $start = Find $o.doc { param($x) $x.t -eq 'Button' -and $x.n -eq 'Start voice chat' }
+      if (-not $start) { throw (Final -m ("$($o.name)'s chat has no voice chat button") -c 'no_voice') }
+      Invoke-Node $start
+      $on = $false
+      for ($i = 0; $i -lt 40 -and -not $on; $i++) {
+        Start-Sleep -Milliseconds 150
+        $d = Page (Snapshot)
+        $on = [bool](Find $d { param($x) ($x.t -eq 'Button' -and $x.n -match $endRe) -or $x.n -eq 'Voice chat in progress' })
+      }
+      return [ordered]@{ agent = $o.name; voice = $on }
+    }
+    $doc = Page (Snapshot)
+    $end = Find $doc { param($x) $x.t -eq 'Button' -and $x.n -match $endRe }
+    if (-not $end) { return [ordered]@{ voice = $false } }
+    Invoke-Node $end
+    Start-Sleep -Milliseconds 400
+    [ordered]@{ voice = [bool](Find (Page (Snapshot)) { param($x) $x.t -eq 'Button' -and $x.n -match $endRe }) }
+  }
+
   list_agents = {
     $doc = Page (Snapshot)
     $bots = Bots $doc
@@ -879,7 +923,8 @@ $Actions = @{
     $gs = Groups $doc
     $from = [Math]::Max(0, $gs.Count - $count)
     $msgs = @(); for ($i = $from; $i -lt $gs.Count; $i++) { $msgs += Parse-Group $gs[$i] }
-    $res = [ordered]@{ agent = $name; messages = $msgs; notices = @(Notices $doc); details = (Details $doc) }
+    $res = [ordered]@{ agent = $name; messages = $msgs; notices = @(Notices $doc); details = (Details $doc)
+      voice = [bool](Find $doc { param($x) ($x.t -eq 'Button' -and $x.n -match '^(End call|Hang up|End voice chat|Leave voice chat)$') -or $x.n -eq 'Voice chat in progress' }) }
     Restore $prev $name
     $res
   }
@@ -925,7 +970,26 @@ $Actions = @{
         Start-Sleep -Milliseconds 40
         $sendBtn = Find (Page (Snapshot)) { param($x) $x.t -eq 'Button' -and $x.n -eq 'Send message' }
       }
-      if ($sendBtn) { Invoke-Node $sendBtn; $typed = $true }
+      if ($sendBtn) {
+        # Enter posted to the window sends it (the box has the page's focus
+        # once its value is set); a posted click on Send does not always.
+        # The Send button by accessibility is the fallback.
+        $script:committed = $true
+        $h = (Window).MainWindowHandle
+        [void][GrokWin]::PostMessage($h, 0x0100, [IntPtr]0x0D, [IntPtr]0x001C0001)
+        [void][GrokWin]::PostMessage($h, 0x0102, [IntPtr]0x0D, [IntPtr]0x001C0001)
+        [void][GrokWin]::PostMessage($h, 0x0101, [IntPtr]0x0D, [IntPtr]0xC01C0001)
+        $gone = $false
+        for ($i = 0; $i -lt 30 -and -not $gone; $i++) {
+          Start-Sleep -Milliseconds 100
+          $gone = -not (Find (Page (Snapshot)) { param($x) $x.t -eq 'Button' -and $x.n -eq 'Send message' })
+        }
+        if (-not $gone) {
+          $sendBtn = Find (Page (Snapshot)) { param($x) $x.t -eq 'Button' -and $x.n -eq 'Send message' }
+          if ($sendBtn) { Keep-Focus { $sendBtn.el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } }
+        }
+        $typed = $true
+      }
     } catch {}
     if (-not $typed) {
       $box = Prompt-Box (Page (Snapshot))

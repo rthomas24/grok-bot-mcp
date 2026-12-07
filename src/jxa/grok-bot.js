@@ -717,6 +717,26 @@ const actions = {
     return out;
   },
 
+  // A voice chat with a Bot, started or ended only when asked.
+  voice() {
+    const endRe = /^(End call|Hang up|End voice chat|Leave voice chat)$/;
+    if (A.on) {
+      const o = openBot(A.agent);
+      if (find(o.doc, x => x.t === 'Button' && endRe.test(x.n))) return { agent: o.name, voice: true };
+      const start = find(o.doc, x => x.t === 'Button' && x.n === 'Start voice chat');
+      if (!start) throw new Final(`${o.name}'s chat has no voice chat button`, 'no_voice');
+      press(start);
+      let on = false;
+      for (let i = 0; i < 40 && !on; i++) { sleep(0.15); on = Boolean(find(page(snapshot()), x => (x.t === 'Button' && endRe.test(x.n)) || x.n === 'Voice chat in progress')); }
+      return { agent: o.name, voice: on };
+    }
+    const end = find(page(snapshot()), x => x.t === 'Button' && endRe.test(x.n));
+    if (!end) return { voice: false };
+    press(end);
+    sleep(0.4);
+    return { voice: Boolean(find(page(snapshot()), x => x.t === 'Button' && endRe.test(x.n))) };
+  },
+
   list_agents() {
     const doc = page(snapshot());
     const list = bots(doc);
@@ -752,7 +772,8 @@ const actions = {
     } else { doc = page(snapshot()); name = current(doc); }
     const gs = groups(doc);
     const msgs = gs.slice(-(A.count || 10)).map(parseGroup);
-    const res = { agent: name, messages: msgs, notices: notices(doc), details: details(doc) };
+    const res = { agent: name, messages: msgs, notices: notices(doc), details: details(doc),
+      voice: Boolean(find(doc, x => (x.t === 'Button' && /^(End call|Hang up|End voice chat|Leave voice chat)$/.test(x.n)) || x.n === 'Voice chat in progress')) };
     restore(prev, name);
     return res;
   },
