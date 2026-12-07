@@ -618,9 +618,23 @@ $Actions = @{
       for ($i = 0; $i -lt 80 -and -not (Main-Process); $i++) { Start-Sleep -Milliseconds 250 }
     }
     if (-not (Main-Process)) { throw (Final -m ("$AppName is not running.") -c 'not_running') }
+    $prevFg = [GrokWin]::GetForegroundWindow()
     Set-Background $on
     $readable = $false
     for ($i = 0; $i -lt 60 -and -not $readable; $i++) { try { $null = Bots (Page (Snapshot)); $readable = $true } catch { Start-Sleep -Milliseconds 500 } }
+    if ($on) {
+      # A freshly started app takes the keyboard when its page is ready, a
+      # moment later: it is given back for a few seconds.
+      $h = (Window).MainWindowHandle
+      for ($i = 0; $i -lt 15; $i++) {
+        if ([GrokWin]::GetForegroundWindow() -eq $h -and $prevFg -ne $h -and $prevFg -ne [IntPtr]::Zero) {
+          [GrokWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+          [GrokWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+          [void][GrokWin]::SetForegroundWindow($prevFg)
+        }
+        Start-Sleep -Milliseconds 200
+      }
+    }
     [ordered]@{ background = $on; readable = $readable }
   }
 
