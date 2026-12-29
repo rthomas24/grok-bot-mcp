@@ -35,7 +35,7 @@
 
   <!-- Header -->
   <text x="40" y="66" class="sans" font-size="30" font-weight="700" fill="#F5F5FA">Grok Bot MCP</text>
-  <text x="40" y="96" class="sans" font-size="17" fill="#A3A6C4">Claude Code, Codex &amp; Cursor drive your Grok Bots, live on your Mac</text>
+  <text x="40" y="96" class="sans" font-size="17" fill="#A3A6C4">Claude Code, Codex &amp; Cursor drive your Grok Bots, live on Mac and Windows</text>
   <g transform="translate(1012 58)">
     <rect width="152" height="28" rx="14" fill="#1A1F3A" stroke="#2E3459"/>
     <circle cx="18" cy="14" r="5" fill="#34D399">

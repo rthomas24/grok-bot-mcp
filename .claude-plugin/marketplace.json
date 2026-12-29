@@ -1,6 +1,6 @@
 {
   "name": "grok-bot-mcp",
-  "description": "Grok Bot MCP: let Claude Code drive the Grok Bot desktop app on macOS.",
+  "description": "Grok Bot MCP: use your Grok Bots from Claude Code on macOS and Windows.",
   "owner": {
     "name": "Ryan Thomas",
     "url": "https://github.com/rthomas24"
@@ -9,7 +9,7 @@
     {
       "name": "grok-bot",
       "source": "./",
-      "description": "Drive the Grok Bot desktop app on your Mac: list your Bots, read their chats, send them messages and answer their questions."
+      "description": "Use your Grok Bots from Claude Code on your Mac or Windows PC: list your Bots, read their chats, send them messages and answer their questions."
     }
   ]
 }

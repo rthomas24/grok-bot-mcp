@@ -10,7 +10,7 @@
   "homepage": "https://github.com/rthomas24/grok-bot-mcp",
   "repository": "https://github.com/rthomas24/grok-bot-mcp",
   "license": "MIT",
-  "keywords": ["grok", "grok-bot", "mcp", "agents", "macos", "automation"],
+  "keywords": ["grok", "grok-bot", "mcp", "agents", "macos", "windows", "automation"],
   "mcpServers": {
     "grok-bot": {
       "command": "node",

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="Grok Bot MCP: let Claude Code, Codex and Cursor drive the Grok Bot app on your Mac">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="Grok Bot MCP: let Claude Code, Codex and Cursor use your Grok Bots on Mac and Windows">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0A0C16"/>
@@ -27,7 +27,7 @@
   <g class="sans">
     <text x="80" y="200" font-size="84" font-weight="800" fill="url(#title)" letter-spacing="-1.5">Grok Bot MCP</text>
     <text x="80" y="262" font-size="30" fill="#B7BAD6">Let Claude Code, Codex &amp; Cursor</text>
-    <text x="80" y="302" font-size="30" fill="#B7BAD6">drive the Grok Bot app on your Mac.</text>
+    <text x="80" y="302" font-size="30" fill="#B7BAD6">use your Grok Bots on Mac &amp; Windows.</text>
 
     <g font-size="19" font-weight="600">
       <rect x="80" y="352" width="146" height="40" rx="20" fill="#1A1F3A" stroke="#7C5CFF"/>

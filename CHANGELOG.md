@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The README is shorter, starts with what the server is for, and is corrected for Windows. The skill and the package descriptions cover Windows too.
+
 ### Fixed
 
 - Windows: Grok Bot installed for all users (in Program Files) is found. `app_status` and the doctor said it was not installed, and `restart_app` and `run_in_background` could not start it.
