@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-29
+
 ### Changed
 
 - The README is shorter, starts with what the server is for, and is corrected for Windows. The skill and the package descriptions cover Windows too.
@@ -64,6 +66,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Clipboard save and restore around each paste (all items and formats), with a transient marker for clipboard managers.
 - Claude Code plugin and marketplace, and a `grok-bot` Agent Skill for Claude Code, Codex and other agents.
 
+[1.3.1]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.3.1
 [1.3.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.3.0
 [1.2.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.2.0
 [1.1.0]: https://github.com/rthomas24/grok-bot-mcp/releases/tag/v1.1.0
