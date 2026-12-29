@@ -142,6 +142,7 @@ On Windows the server reads the app through UI Automation, the same way Narrator
    ```powershell
    & "$env:LOCALAPPDATA\Programs\Grok Bot\Grok Bot.exe" --force-renderer-accessibility
    ```
+   If Grok Bot was installed for all users, it is at `$env:ProgramFiles\Grok Bot\Grok Bot.exe` instead.
 
 Reading another Bot's chat opens it for a moment and then opens the chat you had open again; the window is never brought to the front, and the keyboard stays where it was. A message is put in the Bot's message box and sent with its Send button, so nothing is typed. With `run_in_background` the app keeps running with its window hidden away, started by the server if it is closed.
 

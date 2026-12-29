@@ -104,9 +104,22 @@ $MsgRe = '^(.+) (\d{1,2}:\d{2}:\d{2}(?:\s?[AP]M)?)$'
 $TimeRe = '^\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?$'
 $NotBots = @('Toggle compact sidebar', 'Search', 'New Bot', 'New chat', 'Connect apps')
 
+# Where the app is: the running one's own path, else where its installer puts
+# it, for one user (LOCALAPPDATA) or for all users (Program Files).
 function Exe-Path {
-  $p = Join-Path $env:LOCALAPPDATA "Programs\$AppName\$AppName.exe"
-  if (Test-Path $p) { return $p }
+  foreach ($proc in @(Get-Process -Name $AppName -ErrorAction SilentlyContinue)) {
+    $p = $null
+    try { $p = $proc.Path } catch {}
+    if ($p) { return $p }
+  }
+  $dirs = @()
+  if ($env:LOCALAPPDATA) { $dirs += Join-Path $env:LOCALAPPDATA 'Programs' }
+  # ProgramW6432 is the 64-bit folder when this PowerShell is a 32-bit one.
+  $dirs += @($env:ProgramW6432, $env:ProgramFiles) | Where-Object { $_ }
+  foreach ($dir in $dirs) {
+    $p = Join-Path $dir "$AppName\$AppName.exe"
+    if (Test-Path -LiteralPath $p) { return $p }
+  }
   return $null
 }
 
@@ -754,7 +767,7 @@ $Actions = @{
   # Closes the app and starts it again with the accessibility switch.
   relaunch = {
     $path = Exe-Path
-    if (-not $path) { throw (Final -m ("$AppName is not installed for this user.") -c 'not_installed') }
+    if (-not $path) { throw (Final -m ("$AppName is not installed.") -c 'not_installed') }
     Get-Process -Name $AppName -ErrorAction SilentlyContinue | Stop-Process -Force
     for ($i = 0; $i -lt 40 -and (Get-Process -Name $AppName -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
     Start-Process -FilePath $path -ArgumentList $Switches | Out-Null
@@ -804,7 +817,7 @@ $Actions = @{
     if ($on -and (-not $p -or -not $switched)) {
       # Started, or restarted, with the switches a hidden page needs.
       $path = Exe-Path
-      if (-not $path) { throw (Final -m ("$AppName is not installed for this user.") -c 'not_installed') }
+      if (-not $path) { throw (Final -m ("$AppName is not installed.") -c 'not_installed') }
       Get-Process -Name $AppName -ErrorAction SilentlyContinue | Stop-Process -Force
       for ($i = 0; $i -lt 40 -and (Get-Process -Name $AppName -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
       Start-Process -FilePath $path -ArgumentList $Switches -WindowStyle Minimized | Out-Null

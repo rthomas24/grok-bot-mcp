@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -193,4 +193,32 @@ test('cancelling a call stops the wait without a response', async () => {
 test('the CLI prints its version and help', () => {
   assert.equal(execFileSync(process.execPath, [entry, '--version'], { encoding: 'utf8' }).trim(), version);
   assert.match(execFileSync(process.execPath, [entry, '--help'], { encoding: 'utf8' }), /grok-bot-mcp doctor/);
+});
+
+test('Windows finds the app installed for one user or for all users', { skip: process.platform !== 'win32' }, () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'grok-bot-mcp-'));
+  const appName = 'Grok Bot Install Test';
+  const user = path.join(dir, 'Local');
+  const all = path.join(dir, 'Program Files');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(localappdata|programfiles|programw6432)$/i.test(k)));
+  const status = () => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'src/win/grok-bot.ps1'), 'status'], {
+    encoding: 'utf8',
+    input: JSON.stringify({ appName }),
+    env: { ...env, LOCALAPPDATA: user, ProgramFiles: all, ProgramW6432: all },
+  }).trim().split('\n').pop()).result;
+  const install = folder => {
+    mkdirSync(path.join(folder, appName), { recursive: true });
+    const exe = path.join(folder, appName, `${appName}.exe`);
+    writeFileSync(exe, '');
+    return exe;
+  };
+  try {
+    assert.equal(status().installed, false);
+    const forAll = install(all);
+    assert.equal(status().path, forAll);
+    const forUser = install(path.join(user, 'Programs'));
+    assert.equal(status().path, forUser);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -6,7 +6,7 @@ You're helping a user install Grok Bot MCP, which lets their AI agent drive the 
 
 - The computer is a Mac (`uname -s` prints `Darwin`) or a Windows 10/11 PC.
 - `node -v` prints v18 or newer. If not, ask the user to install Node.js from https://nodejs.org.
-- The Grok Bot app is installed (usually `/Applications/Grok Bot.app`, or `%LOCALAPPDATA%\Programs\Grok Bot\Grok Bot.exe` on Windows) and open. If not, point the user to https://docs.x.ai/grok-bot/get-started.
+- The Grok Bot app is installed (usually `/Applications/Grok Bot.app`, or on Windows `%LOCALAPPDATA%\Programs\Grok Bot\Grok Bot.exe`, or `%ProgramFiles%\Grok Bot\Grok Bot.exe` when installed for all users) and open. If not, point the user to https://docs.x.ai/grok-bot/get-started.
 
 ## 2. Register the MCP server with the client you're running in
 
